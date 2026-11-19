@@ -1,6 +1,8 @@
-﻿using Hub.Controllers;
+using Hub.Controllers;
 using Hub.Interfaces;
 using Hub.Tests.Helpers;
+
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -15,8 +17,13 @@ public class LogoControllerTests
     public LogoControllerTests()
     {
         _logoService = Substitute.For<ITenantLogoService>();
-        _controller = new LogoController(_logoService);
+        _controller = new LogoController(_logoService)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
     }
+
+    private static TenantLogoImage Image(string etag) => new(new MemoryStream([1, 2, 3]), etag, null);
 
     // GetLogo tests
     [Fact]
@@ -111,5 +118,78 @@ public class LogoControllerTests
         var result = _controller.ClearCache() as JsonResult;
 
         AssertHelper.JsonEquivalent(new { success = false, message = "Error clearing cache" }, result!.Value);
+    }
+
+    // GetLogoImage tests
+    [Fact]
+    public async Task GetLogoImage_MatchingVersion_IsImmutablyCached()
+    {
+        _logoService.GetLogoETagAsync().Returns("abc");
+        _logoService.OpenLogoImageAsync().Returns(Image("abc"));
+
+        var result = await _controller.GetLogoImage("abc");
+
+        var file = Assert.IsType<FileStreamResult>(result);
+        Assert.Equal("image/png", file.ContentType);
+        Assert.Equal("\"abc\"", file.EntityTag!.Tag.Value);
+        Assert.Equal("public, max-age=31536000, immutable", _controller.Response.Headers.CacheControl.ToString());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("stale")]
+    public async Task GetLogoImage_MissingOrStaleVersion_IsCachedBriefly(string? v)
+    {
+        _logoService.GetLogoETagAsync().Returns("abc");
+        _logoService.OpenLogoImageAsync().Returns(Image("abc"));
+
+        var result = await _controller.GetLogoImage(v);
+
+        Assert.IsType<FileStreamResult>(result);
+        Assert.Equal("public, max-age=300", _controller.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task GetLogoImage_IfNoneMatchEqualsETag_Returns304WithoutOpeningTheObject()
+    {
+        _logoService.GetLogoETagAsync().Returns("abc");
+        _controller.Request.Headers.IfNoneMatch = "\"abc\"";
+
+        var result = await _controller.GetLogoImage("abc");
+
+        Assert.Equal(StatusCodes.Status304NotModified, Assert.IsType<StatusCodeResult>(result).StatusCode);
+        Assert.Equal("\"abc\"", _controller.Response.Headers.ETag.ToString());
+        await _logoService.DidNotReceive().OpenLogoImageAsync();
+    }
+
+    [Fact]
+    public async Task GetLogoImage_NoLogo_RedirectsToFallback()
+    {
+        _logoService.GetLogoETagAsync().Returns((string?)null);
+
+        var result = await _controller.GetLogoImage("abc");
+
+        var redirect = Assert.IsType<RedirectResult>(result);
+        Assert.Equal("/images/DFRNT_HorizLogo_RGB.png", redirect.Url);
+        Assert.False(redirect.Permanent);
+    }
+
+    [Fact]
+    public async Task GetLogoImage_ObjectVanishesAfterETagLookup_RedirectsToFallback()
+    {
+        _logoService.GetLogoETagAsync().Returns("abc");
+        _logoService.OpenLogoImageAsync().Returns((TenantLogoImage?)null);
+
+        var result = await _controller.GetLogoImage("abc");
+
+        Assert.IsType<RedirectResult>(result);
+    }
+
+    [Fact]
+    public async Task GetLogoImage_ServiceThrows_RedirectsToFallback()
+    {
+        _logoService.GetLogoETagAsync().ThrowsAsync(new Exception("s3"));
+
+        Assert.IsType<RedirectResult>(await _controller.GetLogoImage("abc"));
     }
 }
