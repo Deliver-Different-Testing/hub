@@ -49,6 +49,9 @@ public static class AiAssistantServiceExtensions
         services.AddHttpClient<ICspKnowledgeClient, CspKnowledgeClient>(client => client.Timeout = TimeSpan.FromSeconds(10));
 
         services.AddScoped<KbTurnSources>();
+        // Who the signed-in person is to the help centre (staff, customer or courier), from the request's claims.
+        services.AddHttpContextAccessor();
+        services.AddScoped(sp => KbPersona.From(sp.GetRequiredService<IHttpContextAccessor>().HttpContext?.User));
         services.AddScoped<IAiTool, SearchKnowledgeBaseTool>();
         services.AddScoped<IAiTool, GetArticleTool>();
         services.AddScoped<IAiAssistantService, AiAssistantService>();

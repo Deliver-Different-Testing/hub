@@ -21,7 +21,7 @@ public class AiAssistantServiceTests
     private readonly KbTurnSources _sources = new();
     private readonly List<IAiTool> _tools = [];
 
-    private AiAssistantService CreateSut(ICspKnowledgeClient? knowledge = null)
+    private AiAssistantService CreateSut(ICspKnowledgeClient? knowledge = null, KbPersona? persona = null)
     {
         var client = new AnthropicClient
         {
@@ -29,7 +29,7 @@ public class AiAssistantServiceTests
             ApiKey = "test-key",
             MaxRetries = 0
         };
-        return new AiAssistantService(client, _tools, _options, knowledge ?? _knowledge, _sources,
+        return new AiAssistantService(client, _tools, _options, knowledge ?? _knowledge, _sources, persona ?? KbPersona.Staff,
             NullLogger<AiAssistantService>.Instance);
     }
 
@@ -190,6 +190,39 @@ public class AiAssistantServiceTests
     }
 
     [Fact]
+    public async Task SystemPrompt_SpeaksToCustomersByDefault_AndToStaffForAStaffLogin()
+    {
+        Queue(TextTurn("ok"));
+        await Collect(CreateSut(persona: KbPersona.Customer).ChatStreamAsync(Request(), CancellationToken.None));
+        Queue(TextTurn("ok"));
+        await Collect(CreateSut(persona: KbPersona.Staff).ChatStreamAsync(Request(), CancellationToken.None));
+
+        var customer = SystemText(Body(_anthropic.Bodies[0]));
+        var staff = SystemText(Body(_anthropic.Bodies[1]));
+        Assert.Contains("You are talking to customers", customer);
+        Assert.DoesNotContain("own staff", customer);
+        Assert.Contains("You are talking to a member of the courier company's own staff", staff);
+        Assert.DoesNotContain("You are talking to customers", staff);
+        Assert.Single(staff.Split("<audience>"), s => s.Contains("</audience>"));
+        Assert.Contains("<response-rules>", staff);
+        Assert.Contains("You are Auto-mate", staff);
+    }
+
+    [Fact]
+    public async Task Grounding_SendsThePersonaAudiences_AndNoneForStaff()
+    {
+        KnowledgeOn();
+        Queue(TextTurn("ok"));
+        await Collect(CreateSut(persona: KbPersona.Courier).ChatStreamAsync(Request(), CancellationToken.None));
+        Queue(TextTurn("ok"));
+        await Collect(CreateSut(persona: KbPersona.Staff).ChatStreamAsync(Request(), CancellationToken.None));
+
+        await _knowledge.Received(1).SearchAsync(Arg.Any<string>(), 3, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>(),
+            Arg.Is<IReadOnlyList<string>?>(a => a != null && a.SequenceEqual(new[] { "courier", "driver" })));
+        await _knowledge.Received(1).SearchAsync(Arg.Any<string>(), 3, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>(), null);
+    }
+
+    [Fact]
     public async Task SystemPrompt_DescribesTheHubFeaturesAccurately()
     {
         Queue(TextTurn("ok"));
@@ -271,8 +304,8 @@ public class AiAssistantServiceTests
     public async Task WhenKnowledgeIsNotConfigured_NoGrounding_NoKbTools_NoKbPrompt()
     {
         _knowledge.IsConfigured.Returns(false);
-        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options));
-        _tools.Add(new GetArticleTool(_knowledge, _sources, _options));
+        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options, KbPersona.Customer));
+        _tools.Add(new GetArticleTool(_knowledge, _sources, _options, KbPersona.Customer));
         Queue(TextTurn("ok"));
 
         await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
@@ -289,8 +322,8 @@ public class AiAssistantServiceTests
     public async Task WhenKnowledgeIsConfigured_BothKbToolsAndTheKbPromptAreSent()
     {
         KnowledgeOn();
-        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options));
-        _tools.Add(new GetArticleTool(_knowledge, _sources, _options));
+        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options, KbPersona.Customer));
+        _tools.Add(new GetArticleTool(_knowledge, _sources, _options, KbPersona.Customer));
         Queue(TextTurn("ok"));
 
         await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
@@ -394,7 +427,7 @@ public class AiAssistantServiceTests
     {
         _knowledge.IsConfigured.Returns(true);
         _knowledge.SearchAsync(null!, 0, TimeSpan.Zero, TestContext.Current.CancellationToken).ReturnsForAnyArgs(CspKbSearchResult.Unavailable);
-        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options));
+        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options, KbPersona.Customer));
         Queue(ToolTurn("toolu_1", "search_knowledge_base", """{"query":"fuel"}"""));
         Queue(TextTurn("I couldn't check the help articles, but generally..."));
 
@@ -416,7 +449,7 @@ public class AiAssistantServiceTests
     public async Task LastToolRound_SendsToolChoiceNone()
     {
         KnowledgeOn();
-        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options));
+        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options, KbPersona.Customer));
         Queue(ToolTurn("toolu_1", "search_knowledge_base", """{"query":"fuel"}"""));
         Queue(TextTurn("done"));
 
@@ -432,7 +465,7 @@ public class AiAssistantServiceTests
         KnowledgeOn();
         _knowledge.SearchAsync(null!, 0, TimeSpan.Zero, TestContext.Current.CancellationToken).ReturnsForAnyArgs(_ =>
             new CspKbSearchResult(CspKbStatus.Ok, [Hit(Article2, "Fuel surcharge", "Lead text")]));
-        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options));
+        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options, KbPersona.Customer));
         Queue(ToolTurn("toolu_1", "search_knowledge_base", """{"query":"fuel"}"""));
         Queue(TextTurn("It is explained in Fuel surcharge."));
 

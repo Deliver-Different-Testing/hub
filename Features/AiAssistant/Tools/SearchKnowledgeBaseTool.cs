@@ -4,7 +4,7 @@ using Anthropic.Models.Beta.Messages;
 
 namespace Hub.Features.AiAssistant.Tools;
 
-public sealed class SearchKnowledgeBaseTool(ICspKnowledgeClient client, KbTurnSources sources, AiAssistantOptions options) : IKnowledgeBaseTool
+public sealed class SearchKnowledgeBaseTool(ICspKnowledgeClient client, KbTurnSources sources, AiAssistantOptions options, KbPersona persona) : IKnowledgeBaseTool
 {
     private const int SearchLimit = 5;
 
@@ -34,7 +34,7 @@ public sealed class SearchKnowledgeBaseTool(ICspKnowledgeClient client, KbTurnSo
             return ToolOutput.Error(args.Error ?? "'query' is required and must be non-empty text.");
         }
 
-        var result = await client.SearchAsync(query.Trim(), SearchLimit, TimeSpan.FromMilliseconds(options.KbToolTimeoutMs), ct);
+        var result = await client.SearchAsync(query.Trim(), SearchLimit, TimeSpan.FromMilliseconds(options.KbToolTimeoutMs), ct, persona.Audiences);
         if (result.Status == CspKbStatus.Unavailable)
         {
             return ToolOutput.Error(KbText.UnavailableMessage);

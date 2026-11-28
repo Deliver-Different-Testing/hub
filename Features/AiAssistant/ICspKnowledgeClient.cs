@@ -3,8 +3,14 @@ namespace Hub.Features.AiAssistant;
 public interface ICspKnowledgeClient
 {
     bool IsConfigured { get; }
-    Task<CspKbSearchResult> SearchAsync(string query, int limit, TimeSpan timeout, CancellationToken ct);
-    Task<CspKbArticleResult> GetArticleAsync(Guid id, TimeSpan timeout, CancellationToken ct);
+
+    /// <summary>
+    /// <paramref name="audiences"/> narrows the results to articles tagged for those personas (or for nobody);
+    /// null means no narrowing. See <see cref="KbPersona"/>.
+    /// </summary>
+    Task<CspKbSearchResult> SearchAsync(string query, int limit, TimeSpan timeout, CancellationToken ct, IReadOnlyList<string>? audiences = null);
+
+    Task<CspKbArticleResult> GetArticleAsync(Guid id, TimeSpan timeout, CancellationToken ct, IReadOnlyList<string>? audiences = null);
 }
 
 public enum CspKbStatus

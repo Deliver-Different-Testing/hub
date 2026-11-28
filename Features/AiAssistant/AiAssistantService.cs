@@ -18,6 +18,7 @@ public sealed class AiAssistantService(
     AiAssistantOptions options,
     ICspKnowledgeClient knowledge,
     KbTurnSources kbSources,
+    KbPersona persona,
     ILogger<AiAssistantService> logger) : IAiAssistantService
 {
     private const int GroundingArticles = 3;
@@ -74,8 +75,35 @@ public sealed class AiAssistantService(
                                         </knowledge-base-use>
                                         """;
 
+    /// <summary>
+    /// Swapped in for the customer <c>&lt;audience&gt;</c> block when the signed-in person is tenant staff: the help
+    /// centre's how-tos are theirs to read, but configuration, infrastructure and other tenants stay out of bounds.
+    /// </summary>
+    private const string StaffAudience = """
+                                        <audience>
+                                        You are talking to a member of the courier company's own staff. Explain how the DFRNT apps work from the help
+                                        articles, including dispatch, settings and accounts how-tos. Do not reveal configuration, infrastructure, security
+                                        details or anything about other companies, and do not invent features the articles do not describe. For anything
+                                        that needs a change to their set-up that the articles do not cover, suggest DFRNT support.
+                                        </audience>
+                                        """;
+
     private static readonly string SystemPromptWithKnowledgeBase =
         SystemPrompt.Replace("<response-rules>", $"{KnowledgeBasePrompt}\n\n<response-rules>");
+
+    /// <summary>The system prompt for this request: knowledge-base rules when CSP is configured, staff voice for staff.</summary>
+    internal static string SystemPromptFor(KbPersona persona, bool knowledgeConfigured)
+    {
+        var prompt = knowledgeConfigured ? SystemPromptWithKnowledgeBase : SystemPrompt;
+        if (!persona.IsStaff)
+        {
+            return prompt;
+        }
+
+        var start = prompt.IndexOf("<audience>", StringComparison.Ordinal);
+        var end = prompt.IndexOf("</audience>", StringComparison.Ordinal) + "</audience>".Length;
+        return prompt[..start] + StaffAudience.Trim() + prompt[end..];
+    }
 
     public async IAsyncEnumerable<AiAssistantStreamEvent> ChatStreamAsync(
         AiChatRequest request, [EnumeratorCancellation] CancellationToken ct)
@@ -154,7 +182,7 @@ public sealed class AiAssistantService(
                 MaxTokens = options.MaxTokens,
                 System = new List<BetaTextBlockParam>
                 {
-                    new() { Text = knowledge.IsConfigured ? SystemPromptWithKnowledgeBase : SystemPrompt, CacheControl = new BetaCacheControlEphemeral() }
+                    new() { Text = SystemPromptFor(persona, knowledge.IsConfigured), CacheControl = new BetaCacheControlEphemeral() }
                 },
                 Messages = messages,
                 Tools = sdkTools,
@@ -327,7 +355,7 @@ public sealed class AiAssistantService(
         {
             var query = message.Length > MaxSearchQueryChars ? message[..MaxSearchQueryChars] : message;
             var result = await knowledge.SearchAsync(
-                query, GroundingArticles, TimeSpan.FromMilliseconds(options.GroundingTimeoutMs), ct);
+                query, GroundingArticles, TimeSpan.FromMilliseconds(options.GroundingTimeoutMs), ct, persona.Audiences);
             return result.Status == CspKbStatus.Ok ? result.Hits : [];
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

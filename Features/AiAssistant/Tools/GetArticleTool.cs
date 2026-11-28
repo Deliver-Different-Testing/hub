@@ -4,7 +4,7 @@ using Anthropic.Models.Beta.Messages;
 
 namespace Hub.Features.AiAssistant.Tools;
 
-public sealed class GetArticleTool(ICspKnowledgeClient client, KbTurnSources sources, AiAssistantOptions options) : IKnowledgeBaseTool
+public sealed class GetArticleTool(ICspKnowledgeClient client, KbTurnSources sources, AiAssistantOptions options, KbPersona persona) : IKnowledgeBaseTool
 {
     private static readonly BetaTool Tool = new()
     {
@@ -32,7 +32,7 @@ public sealed class GetArticleTool(ICspKnowledgeClient client, KbTurnSources sou
             return ToolOutput.Error(args.Error ?? "'article_id' is required and must be the GUID shown in square brackets.");
         }
 
-        var result = await client.GetArticleAsync(id, TimeSpan.FromMilliseconds(options.KbToolTimeoutMs), ct);
+        var result = await client.GetArticleAsync(id, TimeSpan.FromMilliseconds(options.KbToolTimeoutMs), ct, persona.Audiences);
         if (result.Status == CspKbStatus.Unavailable)
         {
             return ToolOutput.Error(KbText.UnavailableMessage);

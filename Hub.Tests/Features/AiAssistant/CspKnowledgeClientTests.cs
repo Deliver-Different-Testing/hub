@@ -50,6 +50,26 @@ public class CspKnowledgeClientTests
     }
 
     [Fact]
+    public async Task Search_AndGetArticle_AppendTheAudienceList_OnlyWhenGiven()
+    {
+        _handler.Responder = _ => JsonResponse.Ok("[]");
+        var sut = CreateSut();
+
+        await sut.SearchAsync("q", 3, Budget, CancellationToken.None, ["customer", " courier ", ""]);
+        await sut.SearchAsync("q", 3, Budget, CancellationToken.None, []);
+        await sut.GetArticleAsync(ArticleId, Budget, CancellationToken.None, ["customer"]);
+        await sut.GetArticleAsync(ArticleId, Budget, CancellationToken.None, null);
+
+        Assert.Equal(
+        [
+            "https://csp.example.com/api/v1/knowledge/search?q=q&limit=3&audience=customer%2Ccourier",
+            "https://csp.example.com/api/v1/knowledge/search?q=q&limit=3",
+            $"https://csp.example.com/api/v1/knowledge/articles/{ArticleId}?audience=customer",
+            $"https://csp.example.com/api/v1/knowledge/articles/{ArticleId}"
+        ], _handler.Requests.Select(r => r.Uri).ToList());
+    }
+
+    [Fact]
     public async Task GetArticle_UsesTheArticleRoute()
     {
         _handler.Responder = _ => JsonResponse.Ok($$"""{"articleId":"{{ArticleId}}","title":"T","content":"C","faqs":[{"question":"Q","answer":"A"}]}""");

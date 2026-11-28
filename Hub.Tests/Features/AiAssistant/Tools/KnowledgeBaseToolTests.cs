@@ -13,9 +13,37 @@ public class KnowledgeBaseToolTests
     private readonly KbTurnSources _sources = new();
     private readonly AiAssistantOptions _options = new();
 
-    private SearchKnowledgeBaseTool Search() => new(_client, _sources, _options);
+    private SearchKnowledgeBaseTool Search(KbPersona? persona = null) => new(_client, _sources, _options, persona ?? KbPersona.Staff);
 
-    private GetArticleTool Article() => new(_client, _sources, _options);
+    private GetArticleTool Article(KbPersona? persona = null) => new(_client, _sources, _options, persona ?? KbPersona.Staff);
+
+    [Fact]
+    public async Task Search_ForACustomer_SendsTheCustomerAudience_AndForStaffSendsNone()
+    {
+        _client.SearchAsync(null!, 0, TimeSpan.Zero, TestContext.Current.CancellationToken).ReturnsForAnyArgs(new CspKbSearchResult(CspKbStatus.Ok, []));
+
+        await Search(KbPersona.Customer).ExecuteAsync(Input("""{"query":"jobs"}"""), CancellationToken.None);
+        await Search(KbPersona.Courier).ExecuteAsync(Input("""{"query":"jobs"}"""), CancellationToken.None);
+        await Search(KbPersona.Staff).ExecuteAsync(Input("""{"query":"jobs"}"""), CancellationToken.None);
+
+        await _client.Received(1).SearchAsync("jobs", 5, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>(),
+            Arg.Is<IReadOnlyList<string>?>(a => a != null && a.SequenceEqual(new[] { "customer" })));
+        await _client.Received(1).SearchAsync("jobs", 5, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>(),
+            Arg.Is<IReadOnlyList<string>?>(a => a != null && a.SequenceEqual(new[] { "courier", "driver" })));
+        await _client.Received(1).SearchAsync("jobs", 5, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>(), null);
+    }
+
+    [Fact]
+    public async Task GetArticle_ForACustomer_SendsTheCustomerAudience_SoAHiddenArticleCannotBeOpened()
+    {
+        _client.GetArticleAsync(Guid.Empty, TimeSpan.Zero, TestContext.Current.CancellationToken).ReturnsForAnyArgs(new CspKbArticleResult(CspKbStatus.NotFound, null));
+
+        var result = await Article(KbPersona.Customer).ExecuteAsync(Input($$"""{"article_id":"{{Id}}"}"""), CancellationToken.None);
+
+        Assert.True(ToolOutput.IsError(result));
+        await _client.Received(1).GetArticleAsync(Id, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>(),
+            Arg.Is<IReadOnlyList<string>?>(a => a != null && a.SequenceEqual(new[] { "customer" })));
+    }
 
     private static JsonElement Input(string json) => JsonDocument.Parse(json).RootElement;
 

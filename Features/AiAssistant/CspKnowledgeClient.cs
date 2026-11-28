@@ -15,7 +15,7 @@ public sealed class CspKnowledgeClient(
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(options.BaseUrl) && tokenProvider.IsConfigured;
 
-    public async Task<CspKbSearchResult> SearchAsync(string query, int limit, TimeSpan timeout, CancellationToken ct)
+    public async Task<CspKbSearchResult> SearchAsync(string query, int limit, TimeSpan timeout, CancellationToken ct, IReadOnlyList<string>? audiences = null)
     {
         if (!IsConfigured || circuit.IsOpen)
         {
@@ -27,7 +27,7 @@ public sealed class CspKnowledgeClient(
             return new CspKbSearchResult(CspKbStatus.Ok, []);
         }
 
-        var path = $"api/v1/knowledge/search?q={Uri.EscapeDataString(query)}&limit={limit}";
+        var path = $"api/v1/knowledge/search?q={Uri.EscapeDataString(query)}&limit={limit}{AudienceQuery(audiences)}";
         var call = await GetAsync<List<CspKbHit>>(path, timeout, ct);
 
         return call.Outcome switch
@@ -37,14 +37,15 @@ public sealed class CspKnowledgeClient(
         };
     }
 
-    public async Task<CspKbArticleResult> GetArticleAsync(Guid id, TimeSpan timeout, CancellationToken ct)
+    public async Task<CspKbArticleResult> GetArticleAsync(Guid id, TimeSpan timeout, CancellationToken ct, IReadOnlyList<string>? audiences = null)
     {
         if (!IsConfigured || circuit.IsOpen)
         {
             return CspKbArticleResult.Unavailable;
         }
 
-        var call = await GetAsync<CspKbArticle>($"api/v1/knowledge/articles/{id}", timeout, ct, notFoundIsAbsence: true);
+        var query = AudienceQuery(audiences);
+        var call = await GetAsync<CspKbArticle>($"api/v1/knowledge/articles/{id}{(query.Length > 0 ? "?" + query[1..] : "")}", timeout, ct, notFoundIsAbsence: true);
 
         return call.Outcome switch
         {
@@ -52,6 +53,13 @@ public sealed class CspKnowledgeClient(
             Outcome.NotFound => new CspKbArticleResult(CspKbStatus.NotFound, null),
             _ => CspKbArticleResult.Unavailable
         };
+    }
+
+    /// <summary>"&amp;audience=customer,courier" (escaped) or "" when there is nothing to narrow by.</summary>
+    internal static string AudienceQuery(IReadOnlyList<string>? audiences)
+    {
+        var list = audiences?.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim()).ToList();
+        return list is { Count: > 0 } ? $"&audience={Uri.EscapeDataString(string.Join(',', list))}" : string.Empty;
     }
 
     private async Task<(Outcome Outcome, T? Body)> GetAsync<T>(
