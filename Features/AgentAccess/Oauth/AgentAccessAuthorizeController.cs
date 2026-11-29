@@ -66,6 +66,10 @@ public class AgentAccessAuthorizeController(
         switch (decision.Outcome)
         {
             case AgentAccessAuthorizeOutcome.Reject:
+                Log.Warning(
+                    "Agent access: authorize refused by decider ({Error}: {Description}) for client {ClientId}; signed in {SignedIn}, UserID {UserId}, CurrentTenantID {UserTenantId}, ClientTypeId {ClientTypeId}, ContactID {ContactId}, hub tenant {HubTenantId}",
+                    decision.Error, decision.Description, request.ClientId, user is not null,
+                    user?.UserId, user?.TenantId, user?.ClientTypeId, user?.ContactId, hubTenant?.TenantId);
                 return Refuse(decision.Error!, decision.Description);
 
             case AgentAccessAuthorizeOutcome.LoginRequired:
@@ -291,10 +295,20 @@ public class AgentAccessAuthorizeController(
     {
         if (user.ContactId is not { } contactId)
         {
+            Log.Warning(
+                "Agent access: authorize refused, cookie has no ContactID claim (UserID {UserId}, CurrentTenantID {TenantId}, ClientTypeId {ClientTypeId})",
+                user.UserId, user.TenantId, user.ClientTypeId);
             return Refuse(Errors.AccessDenied, "This user cannot connect AI apps.");
         }
 
         var load = await identities.LoadAsync(user.TenantId!.Value, user.UserId, contactId, HttpContext.RequestAborted);
+        if (load.Eligibility != AgentGrantEligibility.Eligible)
+        {
+            Log.Warning(
+                "Agent access: authorize refused with {Eligibility} for UserID {UserId}, tenant {TenantId}, ContactID {ContactId}",
+                load.Eligibility, user.UserId, user.TenantId, contactId);
+        }
+
         return load.Eligibility switch
         {
             AgentGrantEligibility.Eligible => null,
