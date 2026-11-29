@@ -39,12 +39,25 @@ public sealed class AgentPassIdentityLoader(
     {
         try
         {
-            if (!int.TryParse(userId, out var masterUserId)) return Result(AgentGrantEligibility.NoLongerEligible);
+            if (!int.TryParse(userId, out var masterUserId))
+            {
+                return NoLongerEligible(tenantId, userId, contactId, "UserID is not a number");
+            }
 
             var user = await master.GetUserByIdAsync(masterUserId);
-            if (user is null || user.IsCourier == true || !await master.IsUserAssociatedWithTenantAsync(masterUserId, tenantId))
+            if (user is null)
             {
-                return Result(AgentGrantEligibility.NoLongerEligible);
+                return NoLongerEligible(tenantId, userId, contactId, "no such master user");
+            }
+
+            if (user.IsCourier == true)
+            {
+                return NoLongerEligible(tenantId, userId, contactId, "user is a courier");
+            }
+
+            if (!await master.IsUserAssociatedWithTenantAsync(masterUserId, tenantId))
+            {
+                return NoLongerEligible(tenantId, userId, contactId, "user is not associated with the tenant");
             }
 
             var connection = await master.GetTenantConnectionStringAsync(tenantId);
@@ -69,11 +82,21 @@ public sealed class AgentPassIdentityLoader(
 
             var tenantRow = await master.GetTenantByIdAsync(tenantId);
             var contact = await tenant.FetchAgentContactAsync(contactId);
-            if (tenantRow is null
-                || contact is not { Active: true, UcctClient: { } client, UcctClientId: { } clientId, StaffId: { } staffId }
-                || !AllowedClientTypes.Contains(client.ClientTypeId))
+            if (tenantRow is null)
             {
-                return Result(AgentGrantEligibility.NoLongerEligible);
+                return NoLongerEligible(tenantId, userId, contactId, "tenant row not found");
+            }
+
+            if (contact is not { Active: true, UcctClient: { } client, UcctClientId: { } clientId, StaffId: { } staffId })
+            {
+                return NoLongerEligible(
+                    tenantId, userId, contactId,
+                    $"contact missing, inactive, or without client/staff (found {contact is not null}, Active {contact?.Active}, UcctClientId {contact?.UcctClientId}, StaffId {contact?.StaffId})");
+            }
+
+            if (!AllowedClientTypes.Contains(client.ClientTypeId))
+            {
+                return NoLongerEligible(tenantId, userId, contactId, $"client type {client.ClientTypeId} is not 4 or 5");
             }
 
             // Access Control: the role must hold agent-connect, read live on every refresh and exchange.
@@ -112,6 +135,14 @@ public sealed class AgentPassIdentityLoader(
             Log.Warning(ex, "Agent access could not load the identity for tenant {TenantId}", tenantId);
             return Result(AgentGrantEligibility.Unknown);
         }
+    }
+
+    private static AgentPassLoad NoLongerEligible(int tenantId, string userId, int contactId, string reason)
+    {
+        Log.Warning(
+            "Agent access: not eligible for tenant {TenantId}, UserID {UserId}, ContactID {ContactId}: {Reason}",
+            tenantId, userId, contactId, reason);
+        return Result(AgentGrantEligibility.NoLongerEligible);
     }
 
     private static AgentPassLoad Result(AgentGrantEligibility eligibility) => new(eligibility, null);
