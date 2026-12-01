@@ -13,8 +13,13 @@ public partial class AgentCapabilityResolverTests
 
     private static string[] ToolVerbs => AgentToolCatalogue.Tools.Select(t => t.Verb).ToArray();
 
+    private const string DriverAppConfig = "agent-tool-driver-app-config";
+
+    // The tools a tenant admin role can be granted; the RequiresDfAdmin ones are never available to them.
+    private static string[] OpenToolVerbs => AgentToolCatalogue.Tools.Where(t => !t.RequiresDfAdmin).Select(t => t.Verb).ToArray();
+
     private static string[] VerbsOn(string tile) =>
-        AgentToolCatalogue.Tools.Where(t => t.HubTile == tile).Select(t => t.Verb).ToArray();
+        AgentToolCatalogue.Tools.Where(t => t.HubTile == tile && !t.RequiresDfAdmin).Select(t => t.Verb).ToArray();
 
     private static void GrantTools(DynamicDespatchDbContext ctx, int roleId)
     {
@@ -33,8 +38,8 @@ public partial class AgentCapabilityResolverTests
 
         var result = await ResolveDetailed(ctx);
 
-        Assert.Equal(ToolVerbs.Append(AgentCapabilities.Connect).Order(), result.Capabilities.Order());
-        Assert.All(result.Tools.Values, t => Assert.Equal(new AgentToolDecision(true, true, null), t));
+        Assert.Equal(OpenToolVerbs.Append(AgentCapabilities.Connect).Order(), result.Capabilities.Order());
+        Assert.All(result.Tools.Where(t => t.Key != DriverAppConfig).Select(t => t.Value), t => Assert.Equal(new AgentToolDecision(true, true, null), t));
     }
 
     [Fact]
@@ -99,7 +104,7 @@ public partial class AgentCapabilityResolverTests
         foreach (var verb in JobSearchTools) Assert.Contains(verb, result.Capabilities);
         Assert.Contains("agent-tool-recurring-check", result.Capabilities);
         Assert.Contains("agent-tool-driver-day", result.Capabilities);
-        Assert.All(result.Tools.Values, t => Assert.Equal(new AgentToolDecision(true, true, null), t));
+        Assert.All(result.Tools.Where(t => t.Key != DriverAppConfig).Select(t => t.Value), t => Assert.Equal(new AgentToolDecision(true, true, null), t));
     }
 
     [Fact]
@@ -315,5 +320,52 @@ public partial class AgentCapabilityResolverTests
         Assert.Equal(ToolVerbs.Order(), result.Tools.Keys.Order());
         Assert.All(result.Tools.Values, t => Assert.Equal(new AgentToolDecision(true, true, null), t));
         Assert.Contains(AgentCapabilities.ManageConnections, result.Capabilities);
+    }
+
+    [Fact]
+    public async Task A_tenant_admin_role_holding_the_verb_and_tile_is_denied_a_DF_admin_only_tool()
+    {
+        await using var ctx = NewContext(nameof(A_tenant_admin_role_holding_the_verb_and_tile_is_denied_a_DF_admin_only_tool));
+        Seed(ctx, roles: [RoleA]);
+        GrantTools(ctx, RoleA);
+        Set(ctx, RoleA, DespatchWeb, 1);
+        Set(ctx, RoleA, Configurator, 1);
+        Set(ctx, RoleA, "cfg-df-drive-config", 1);
+        await ctx.SaveChangesAsync(Ct);
+
+        var result = await ResolveDetailed(ctx);
+
+        Assert.DoesNotContain(DriverAppConfig, result.Capabilities);
+        Assert.Equal(new AgentToolDecision(false, false, "df_admin_required"), result.Tools[DriverAppConfig]);
+    }
+
+    [Fact]
+    public async Task A_DF_admin_only_tool_does_not_affect_the_other_tools_for_a_tenant_admin()
+    {
+        await using var ctx = NewContext(nameof(A_DF_admin_only_tool_does_not_affect_the_other_tools_for_a_tenant_admin));
+        Seed(ctx, roles: [RoleA]);
+        GrantTools(ctx, RoleA);
+        await ctx.SaveChangesAsync(Ct);
+
+        var result = await ResolveDetailed(ctx);
+
+        Assert.Equal(OpenToolVerbs.Append(AgentCapabilities.Connect).Order(), result.Capabilities.Order());
+        Assert.Contains("agent-tool-notification-for-event", result.Capabilities);
+        Assert.Contains("agent-tool-price-upload-plan", result.Capabilities);
+        Assert.Contains("agent-tool-job-search", result.Capabilities);
+    }
+
+    [Fact]
+    public async Task DF_admin_gets_the_DF_admin_only_tool()
+    {
+        await using var ctx = NewContext(nameof(DF_admin_gets_the_DF_admin_only_tool));
+        Seed(ctx, roles: [RoleA], clientTypeId: 5);
+        DenyAllVerbs(ctx, RoleA);
+        await ctx.SaveChangesAsync(Ct);
+
+        var result = await ResolveDetailed(ctx, enabledTiles: []);
+
+        Assert.Contains(DriverAppConfig, result.Capabilities);
+        Assert.Equal(new AgentToolDecision(true, true, null), result.Tools[DriverAppConfig]);
     }
 }

@@ -85,6 +85,7 @@ public sealed class AgentCapabilityResolver(
     ITileAccessResolver tileAccessResolver) : IAgentCapabilityResolver
 {
     private const int DfAdminClientType = 5;
+    internal const string DfAdminRequiredReason = "df_admin_required";
 
     private Dictionary<string, string>? _parents;
     private readonly Dictionary<int, List<int>> _roleIds = [];
@@ -152,6 +153,9 @@ public sealed class AgentCapabilityResolver(
     // None anywhere up the tree denies. The tool's own tile must also be granted.
     private static AgentToolDecision Decide(AgentToolDefinition tool, AccessTree tree, HashSet<string> tiles)
     {
+        // DF Admin returns before this point, so reaching here means the caller is not DF Admin.
+        if (tool.RequiresDfAdmin) return new AgentToolDecision(false, false, DfAdminRequiredReason);
+
         var verb = tree.VerbLevel(tool.Verb) >= 1;
         var tileOk = tiles.Contains(tool.HubTile);
 

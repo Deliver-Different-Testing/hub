@@ -1,7 +1,7 @@
 namespace Hub.Features.AgentAccess.Capabilities;
 
-/// <summary>An MCP tool, the verb that switches it on, the role actions it also needs inside the tile (all of them) and the hub tile they sit under.</summary>
-public sealed record AgentToolDefinition(string Tool, string Verb, IReadOnlyList<string> ScreenKeys, string HubTile);
+/// <summary>An MCP tool, the verb that switches it on, the role actions it also needs inside the tile (all of them) and the hub tile they sit under. RequiresDfAdmin: only DF Admin users (client type 5) may use it, whatever a role holds.</summary>
+public sealed record AgentToolDefinition(string Tool, string Verb, IReadOnlyList<string> ScreenKeys, string HubTile, bool RequiresDfAdmin = false);
 
 // MIRROR of DeliverDifferent.AgentAccess.AgentToolCatalogue (dfrnt-automate-mcp). Hub has no reference to that package
 // and its NuGet.Config only has nuget.org, so the rows are copied here; AgentToolCatalogueTests pins every row so drift
@@ -37,6 +37,9 @@ public static class AgentToolCatalogue
         new("compliance_chase_history", "agent-tool-compliance-chase-history", ["cfg-fleet", "courier-compliance-monitoring"], ConfiguratorTile),
         new("agent_onboarding_status", "agent-tool-agent-onboarding-status", ["multi-client", "courier-compliance-monitoring"], ConfiguratorTile),
         new("access_explain", "agent-tool-access-explain", ["cfg-settings-tile-access"], ConfiguratorTile),
-        new("rate_change_history", "agent-tool-rate-change-history", ["cfg-pricing"], ConfiguratorTile)
+        new("rate_change_history", "agent-tool-rate-change-history", ["cfg-pricing"], ConfiguratorTile),
+        new("driver_app_config", "agent-tool-driver-app-config", ["cfg-df-drive-config"], ConfiguratorTile, RequiresDfAdmin: true),
+        new("notification_for_event", "agent-tool-notification-for-event", ["cfg-notification-templates"], ConfiguratorTile),
+        new("price_upload_plan", "agent-tool-price-upload-plan", [], DespatchTile)
     ];
 }
