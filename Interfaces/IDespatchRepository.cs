@@ -13,5 +13,7 @@ public interface IDespatchRepository
     Task<int?> GetAccountsModeAsync();
     Task<bool> IsAfterHoursAuthorizedAsync(int courierId);
     Task<TucClientContact?> FetchAgentContactAsync(int contactId);
+    Task<TucClientContact?> FetchContactWithClientAsync(int contactId);
+    Task<bool> IsApiKeyRevokedAsync(Guid apiKeyId);
     Task<IReadOnlyList<int>?> GetContactBranchIdsAsync(int contactId);
 }
