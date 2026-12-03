@@ -52,7 +52,7 @@ public partial class AgentCapabilityResolverTests
 
         var result = await ResolveDetailed(ctx, enabledTiles: [IntegrationManager, Configurator]);
 
-        Assert.Equal(VerbsOn(AgentToolCatalogue.ConfiguratorTile).Append(AgentCapabilities.Connect).Order(), result.Capabilities.Order());
+        Assert.Equal(VerbsOn(AgentToolCatalogue.ConfiguratorTile).Append(AgentCapabilities.Connect).Append(KnowledgeBase).Order(), result.Capabilities.Order());
         Assert.All(
             AgentToolCatalogue.Tools.Where(t => t.HubTile == AgentToolCatalogue.DespatchTile),
             t => Assert.Equal(new AgentToolDecision(true, false, "Despatch Web tile is off"), result.Tools[t.Verb]));
@@ -70,8 +70,41 @@ public partial class AgentCapabilityResolverTests
 
         var result = await ResolveDetailed(ctx);
 
+        Assert.Equal([AgentCapabilities.Connect, KnowledgeBase], result.Capabilities.Order());
+        Assert.All(result.Tools.Where(t => t.Key != KnowledgeBase).Select(t => t.Value), t => Assert.False(t.Screen));
+    }
+
+    private const string KnowledgeBase = "agent-tool-knowledge-base";
+
+    [Fact]
+    public async Task A_tool_with_no_tile_is_granted_on_its_verb_alone_with_no_tiles_at_all()
+    {
+        await using var ctx = NewContext(nameof(A_tool_with_no_tile_is_granted_on_its_verb_alone_with_no_tiles_at_all));
+        Seed(ctx, roles: [RoleA]);
+        DenyAllVerbs(ctx, RoleA);
+        Set(ctx, RoleA, AgentCapabilities.Connect, 1);
+        Set(ctx, RoleA, KnowledgeBase, 1);
+        await ctx.SaveChangesAsync(Ct);
+
+        var result = await ResolveDetailed(ctx, enabledTiles: []);
+
+        Assert.Equal([AgentCapabilities.Connect, KnowledgeBase], result.Capabilities.Order());
+        Assert.Equal(new AgentToolDecision(true, true, null), result.Tools[KnowledgeBase]);
+    }
+
+    [Fact]
+    public async Task A_tool_with_no_tile_is_denied_with_the_verb_reason_when_its_verb_is_off()
+    {
+        await using var ctx = NewContext(nameof(A_tool_with_no_tile_is_denied_with_the_verb_reason_when_its_verb_is_off));
+        Seed(ctx, roles: [RoleA]);
+        DenyAllVerbs(ctx, RoleA);
+        Set(ctx, RoleA, AgentCapabilities.Connect, 1);
+        await ctx.SaveChangesAsync(Ct);
+
+        var result = await ResolveDetailed(ctx, enabledTiles: []);
+
         Assert.Equal([AgentCapabilities.Connect], result.Capabilities);
-        Assert.All(result.Tools.Values, t => Assert.False(t.Screen));
+        Assert.Equal(new AgentToolDecision(false, true, "agent-tool-knowledge-base is off for this role"), result.Tools[KnowledgeBase]);
     }
 
     [Fact]
@@ -85,7 +118,7 @@ public partial class AgentCapabilityResolverTests
         Set(ctx, RoleA, Configurator, 0);
         await ctx.SaveChangesAsync(Ct);
 
-        Assert.Equal(VerbsOn(AgentToolCatalogue.DespatchTile).Append(AgentCapabilities.Connect).Order(), (await Resolve(ctx)).Order());
+        Assert.Equal(VerbsOn(AgentToolCatalogue.DespatchTile).Append(AgentCapabilities.Connect).Append(KnowledgeBase).Order(), (await Resolve(ctx)).Order());
     }
 
     [Fact]

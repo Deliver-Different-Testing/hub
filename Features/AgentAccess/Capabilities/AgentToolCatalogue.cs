@@ -15,6 +15,9 @@ public static class AgentToolCatalogue
     public const string DespatchTile = "hub-tile-despatchweb";
     public const string ConfiguratorTile = "hub-tile-configurator";
 
+    /// <summary>An empty HubTile: the tool belongs to no app tile, so only its verb gates it.</summary>
+    public const string NoTile = "";
+
     public static readonly IReadOnlyList<AgentToolDefinition> Tools =
     [
         new("job_search", "agent-tool-job-search", [], DespatchTile),
@@ -40,6 +43,7 @@ public static class AgentToolCatalogue
         new("rate_change_history", "agent-tool-rate-change-history", ["cfg-pricing"], ConfiguratorTile),
         new("driver_app_config", "agent-tool-driver-app-config", ["cfg-df-drive-config"], ConfiguratorTile, RequiresDfAdmin: true),
         new("notification_for_event", "agent-tool-notification-for-event", ["cfg-notification-templates"], ConfiguratorTile),
-        new("price_upload_plan", "agent-tool-price-upload-plan", [], DespatchTile)
+        new("price_upload_plan", "agent-tool-price-upload-plan", [], DespatchTile),
+        new("knowledge_base", "agent-tool-knowledge-base", [], NoTile)
     ];
 }

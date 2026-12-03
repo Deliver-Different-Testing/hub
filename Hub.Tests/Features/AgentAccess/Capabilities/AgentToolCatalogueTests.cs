@@ -31,7 +31,8 @@ public class AgentToolCatalogueTests
         ("rate_change_history", "agent-tool-rate-change-history", "cfg-pricing", "hub-tile-configurator"),
         ("driver_app_config", "agent-tool-driver-app-config", "cfg-df-drive-config", "hub-tile-configurator"),
         ("notification_for_event", "agent-tool-notification-for-event", "cfg-notification-templates", "hub-tile-configurator"),
-        ("price_upload_plan", "agent-tool-price-upload-plan", "", "hub-tile-despatchweb")
+        ("price_upload_plan", "agent-tool-price-upload-plan", "", "hub-tile-despatchweb"),
+        ("knowledge_base", "agent-tool-knowledge-base", "", "")
     ];
 
     [Fact]
@@ -50,7 +51,7 @@ public class AgentToolCatalogueTests
             "agent-connect", "agent-export-jobs", "agent-export-pricing", "agent-see-costs",
             "agent-tool-job-search", "agent-tool-job-story", "agent-tool-job-evidence", "agent-tool-recurring-check",
             "agent-tool-partner-inbox", "agent-tool-dispatch-board", "agent-tool-driver-day",
-            "agent-tool-automation-pulse", "agent-tool-automation-census", "agent-tool-automation-job-trail", "agent-tool-rule-readback", "agent-tool-client-month-report", "agent-tool-courier-day-report", "agent-tool-list-entities", "agent-tool-describe-entity", "agent-tool-run-report", "agent-tool-fleet-compliance", "agent-tool-compliance-chase-history", "agent-tool-agent-onboarding-status", "agent-tool-access-explain", "agent-tool-rate-change-history", "agent-tool-driver-app-config", "agent-tool-notification-for-event", "agent-tool-price-upload-plan",
+            "agent-tool-automation-pulse", "agent-tool-automation-census", "agent-tool-automation-job-trail", "agent-tool-rule-readback", "agent-tool-client-month-report", "agent-tool-courier-day-report", "agent-tool-list-entities", "agent-tool-describe-entity", "agent-tool-run-report", "agent-tool-fleet-compliance", "agent-tool-compliance-chase-history", "agent-tool-agent-onboarding-status", "agent-tool-access-explain", "agent-tool-rate-change-history", "agent-tool-driver-app-config", "agent-tool-notification-for-event", "agent-tool-price-upload-plan", "agent-tool-knowledge-base",
             "agent-see-pod", "agent-see-contact-details", "agent-see-notes", "agent-manage-connections"
         ];
 

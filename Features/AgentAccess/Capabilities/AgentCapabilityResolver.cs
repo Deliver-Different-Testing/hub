@@ -157,7 +157,8 @@ public sealed class AgentCapabilityResolver(
         if (tool.RequiresDfAdmin) return new AgentToolDecision(false, false, DfAdminRequiredReason);
 
         var verb = tree.VerbLevel(tool.Verb) >= 1;
-        var tileOk = tiles.Contains(tool.HubTile);
+        // An empty HubTile means the tool belongs to no app tile (e.g. the knowledge base), so there is no tile to be off.
+        var tileOk = string.IsNullOrWhiteSpace(tool.HubTile) || tiles.Contains(tool.HubTile);
 
         string? blockedBy = null;
         foreach (var key in tool.ScreenKeys)
