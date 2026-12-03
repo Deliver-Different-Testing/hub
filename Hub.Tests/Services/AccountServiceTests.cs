@@ -1,4 +1,5 @@
-﻿using System.Security.Claims;
+﻿using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Hub.Interfaces;
@@ -90,7 +91,8 @@ public class AccountServiceTests : IDisposable
 
         httpClient ??= MockHttpMessageHandler.CreateReCaptchaClient();
 
-        var service = new AccountService(connectionStringManager, despatchRepo, authRepo, httpClient, branchRefresher);
+        var service = new AccountService(connectionStringManager, despatchRepo, authRepo, httpClient,
+            new Hub.Features.ApiKeys.ApiKeyIssuer(despatchCtx, despatchRepo), branchRefresher);
         var http = ControllerTestBase.CreateHttpContext(user ?? ClaimsPrincipalFactory.CreateAnonymous());
 
         return new Harness(service, http, masterCtx, despatchCtx);
@@ -1127,6 +1129,68 @@ public class AccountServiceTests : IDisposable
         Assert.Contains(result, s => s.Name == "Theme");
     }
 
+    // ---- Settings hides a revoked key ----
+
+    private static string TokenWithJti(Guid? jti)
+    {
+        var claims = jti is { } id ? new[] { new Claim(JwtRegisteredClaimNames.Jti, id.ToString()) } : [];
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(claims: claims));
+    }
+
+    private static async Task<IReadOnlyList<TenantUserSettingViewModel>> SettingsWithKeyAsync(string token, Guid? revokedId)
+    {
+        Environment.SetEnvironmentVariable("SQLCredentials", "User Id=x;Password=y;");
+        try
+        {
+            var h = Create(ClaimsPrincipalFactory.Create(email: "staff@test.com"));
+            h.MasterCtx.TenantUserSettings.Add(new TenantUserSetting
+                { TenantUserSettingId = 50, TenantId = 1, UserId = 1, SettingName = "APIKey", SettingValue = token });
+            await h.MasterCtx.SaveChangesAsync(TestContext.Current.CancellationToken);
+            if (revokedId is { } id)
+            {
+                h.DespatchCtx.TblApiKeys.Add(new TblApiKey
+                {
+                    ApiKeyId = id, ContactId = 3, ClientId = 1, CreatedAtUtc = DateTime.UtcNow, CreatedBy = "x",
+                    CreatedVia = "Hub", RevokedAtUtc = DateTime.UtcNow, RevokedBy = "y"
+                });
+                await h.DespatchCtx.SaveChangesAsync(TestContext.Current.CancellationToken);
+            }
+
+            return await h.Service.GetSettingsAsync(h.Http.User);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SQLCredentials", null);
+        }
+    }
+
+    [Fact]
+    public async Task GetSettings_HidesAnApiKeyWhoseRowIsRevoked()
+    {
+        var id = Guid.NewGuid();
+
+        var result = await SettingsWithKeyAsync(TokenWithJti(id), revokedId: id);
+
+        Assert.DoesNotContain(result, s => s.Name == "APIKey");
+        Assert.Contains(result, s => s.Name == "Theme");
+    }
+
+    [Fact]
+    public async Task GetSettings_ShowsAnApiKeyThatIsNotRevoked()
+    {
+        var result = await SettingsWithKeyAsync(TokenWithJti(Guid.NewGuid()), revokedId: null);
+
+        Assert.Contains(result, s => s.Name == "APIKey");
+    }
+
+    [Fact]
+    public async Task GetSettings_ShowsALegacyApiKeyWithNoJti()
+    {
+        var result = await SettingsWithKeyAsync(TokenWithJti(null), revokedId: null);
+
+        Assert.Contains(result, s => s.Name == "APIKey");
+    }
+
     // ---- GenerateApiKey ----
 
     [Fact]
@@ -1155,6 +1219,11 @@ public class AccountServiceTests : IDisposable
 
             Assert.True(result.Success);
             Assert.False(string.IsNullOrEmpty(result.ApiKey));
+            // The self-serve key is tracked like any other so it can be revoked from Configurator.
+            var row = Assert.Single(h.DespatchCtx.TblApiKeys.AsNoTracking().ToList());
+            Assert.Equal("Hub", row.CreatedVia);
+            Assert.Equal("self (Hub)", row.CreatedBy);
+            Assert.Null(row.RevokedAtUtc);
         }
         finally
         {
