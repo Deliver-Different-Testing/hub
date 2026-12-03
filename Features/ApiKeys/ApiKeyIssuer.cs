@@ -28,7 +28,8 @@ public sealed class ApiKeyIssuer(DynamicDespatchDbContext context, IDespatchRepo
 
         var token = new JwtSecurityTokenHandler().WriteToken(CreateToken(subject, subAccounts, apiKeyId));
 
-        await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+        // Serializable: two concurrent issues for one contact must not both revoke-then-insert and leave two live keys.
+        await using var transaction = await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
 
         await context.TblApiKeys
             .Where(k => k.ContactId == subject.ContactId && k.RevokedAtUtc == null)

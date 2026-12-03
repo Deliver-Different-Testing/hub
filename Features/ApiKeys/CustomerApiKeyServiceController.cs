@@ -40,9 +40,11 @@ public class CustomerApiKeyServiceController(ICustomerApiKeyService service) : C
             return Unauthorized();
         }
 
-        if (request.TenantId <= 0 || request.ContactId <= 0) return BadRequest();
+        if (request == null || request.TenantId <= 0 || request.ContactId <= 0) return BadRequest();
 
         var requestedBy = string.IsNullOrWhiteSpace(request.RequestedBy) ? "Configurator" : request.RequestedBy.Trim();
+        // tblApiKey.CreatedBy is nvarchar(256): an over-long caller value must not fail the insert.
+        if (requestedBy.Length > 256) requestedBy = requestedBy[..256];
         var result = await service.IssueAsync(AccountService.ExtractTenantFromHost(Request.Host.Host),
             request.TenantId, request.ContactId, requestedBy, cancellationToken);
 

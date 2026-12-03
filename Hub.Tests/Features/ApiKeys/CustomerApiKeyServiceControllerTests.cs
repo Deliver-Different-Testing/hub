@@ -99,4 +99,20 @@ public class CustomerApiKeyServiceControllerTests
             Assert.IsType<StatusCodeResult>(await mismatch.Issue(Request, Key, Ct)).StatusCode);
         Assert.IsType<NotFoundResult>(await missing.Issue(Request, Key, Ct));
     });
+
+    [Fact]
+    public Task A_missing_body_is_a_bad_request_not_a_crash() => WithKeyAsync(Key, async () =>
+    {
+        var (controller, _) = Create();
+        Assert.IsType<BadRequestResult>(await controller.Issue(null!, Key, Ct));
+    });
+
+    [Fact]
+    public Task An_over_long_requestedBy_is_cut_to_the_column_width() => WithKeyAsync(Key, async () =>
+    {
+        var (controller, service) = Create();
+        await controller.Issue(new CustomerApiKeyRequest(1, 3, new string('x', 400)), Key, Ct);
+        await service.Received(1).IssueAsync(Arg.Any<string?>(), 1, 3,
+            Arg.Is<string>(s => s.Length == 256), Arg.Any<CancellationToken>());
+    });
 }
