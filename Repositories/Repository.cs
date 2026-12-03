@@ -31,6 +31,15 @@ public sealed class Repository(
         }
     }
 
+    public async Task<bool> IsApiKeyRevokedAsync(Guid apiKeyId) =>
+        await context.TblApiKeys.AsNoTracking().AnyAsync(k => k.ApiKeyId == apiKeyId && k.RevokedAtUtc != null);
+
+    public async Task<TucClientContact?> FetchContactWithClientAsync(int contactId) =>
+        await context.TucClientContacts
+            .AsNoTracking()
+            .Include(c => c.UcctClient)
+            .FirstOrDefaultAsync(c => c.UcctId == contactId);
+
     public async Task<TucClientContact?> FetchAgentContactAsync(int contactId) =>
         await WithBranchesAsync(await context.TucClientContacts
             .AsNoTracking()
