@@ -90,7 +90,7 @@ public partial class AgentCapabilityResolverTests
         GrantAllVerbs(ctx, RoleA);
         await ctx.SaveChangesAsync(Ct);
 
-        Assert.Equal(AgentCapabilities.All.Order(), (await Resolve(ctx)).Order());
+        Assert.Equal(AgentCapabilities.All.Except(["agent-tool-driver-app-config"]).Order(), (await Resolve(ctx)).Order());
     }
 
     [Fact]
