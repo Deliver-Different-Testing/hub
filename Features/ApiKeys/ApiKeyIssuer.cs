@@ -5,6 +5,7 @@ using System.Text.Json;
 using Hub.Interfaces;
 using Hub.Models;
 using Hub.Shared;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -29,8 +30,33 @@ public sealed class ApiKeyIssuer(DynamicDespatchDbContext context, IDespatchRepo
         var token = new JwtSecurityTokenHandler().WriteToken(CreateToken(subject, subAccounts, apiKeyId));
 
         // Serializable: two concurrent issues for one contact must not both revoke-then-insert and leave two live keys.
-        await using var transaction = await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        // The price is that one of two racing issues is chosen as a deadlock victim (1205): it is rerun, not failed.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await TryIssueAsync(subject, createdBy, createdVia, apiKeyId, createdAtUtc, cancellationToken);
+                break;
+            }
+            catch (Exception ex) when (attempt < MaxAttempts && IsDeadlock(ex))
+            {
+                context.ChangeTracker.Clear();
+            }
+        }
 
+        return new IssuedApiKey(token, apiKeyId, createdAtUtc);
+    }
+
+    private const int DeadlockVictim = 1205;
+    private const int MaxAttempts = 3;
+
+    private static bool IsDeadlock(Exception ex) =>
+        ex is SqlException { Number: DeadlockVictim } || ex.InnerException is SqlException { Number: DeadlockVictim };
+
+    private async Task TryIssueAsync(ApiKeySubject subject, string createdBy, string createdVia, Guid apiKeyId,
+        DateTime createdAtUtc, CancellationToken cancellationToken)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         await context.TblApiKeys
             .Where(k => k.ContactId == subject.ContactId && k.RevokedAtUtc == null)
             .ExecuteUpdateAsync(s => s
@@ -48,8 +74,6 @@ public sealed class ApiKeyIssuer(DynamicDespatchDbContext context, IDespatchRepo
         });
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-
-        return new IssuedApiKey(token, apiKeyId, createdAtUtc);
     }
 
     private static JwtSecurityToken CreateToken(ApiKeySubject subject, string subAccounts, Guid apiKeyId)

@@ -116,4 +116,49 @@ public class ApiKeyIssuerTests
         Assert.Equal(revokedAt, row.RevokedAtUtc);
         Assert.Equal("earlier", row.RevokedBy);
     });
+
+    [Fact]
+    public Task A_deadlock_victim_is_rerun_and_leaves_exactly_one_live_key() => WithKeysAsync(async () =>
+    {
+        var failures = new FailFirstSaves(1);
+        var ctx = TestDespatchContextFactory.CreateWithSeedData(interceptor: failures);
+        var repo = Substitute.For<IDespatchRepository>();
+        repo.FetchSubAccountsAsync(Arg.Any<int>()).Returns("5,6");
+        var issuer = new ApiKeyIssuer(ctx, repo);
+        failures.Armed = true;
+
+        var issued = await issuer.IssueAsync(Subject(), "George H", "Configurator", Ct);
+
+        var row = await ctx.TblApiKeys.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal(issued.ApiKeyId, row.ApiKeyId);
+        Assert.Equal(0, failures.Remaining);
+    });
+
+    [Fact]
+    public Task A_deadlock_that_keeps_happening_is_not_swallowed() => WithKeysAsync(async () =>
+    {
+        var failures = new FailFirstSaves(10);
+        var ctx = TestDespatchContextFactory.CreateWithSeedData(interceptor: failures);
+        var repo = Substitute.For<IDespatchRepository>();
+        repo.FetchSubAccountsAsync(Arg.Any<int>()).Returns("5,6");
+        var issuer = new ApiKeyIssuer(ctx, repo);
+        failures.Armed = true;
+
+        await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => issuer.IssueAsync(Subject(), "a", "Hub", Ct));
+    });
+
+    private sealed class FailFirstSaves(int count) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public bool Armed { get; set; }
+        public int Remaining { get; private set; } = count;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Armed || Remaining == 0) return ValueTask.FromResult(result);
+            Remaining--;
+            throw SqlExceptionFactory.Create(1205);
+        }
+    }
 }
