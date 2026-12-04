@@ -54,6 +54,9 @@ export interface HomeData {
 export interface FuelSurchargeRow {
   fuelSurchargeId: number;
   clientId: number | null;
+  groupId: number | null;
+  vehicleSizeId: number | null;
+  vehicleName: string | null;
   clientName: string | null;
   rate: number | null;
   pumpPrice: number | null;
@@ -64,11 +67,19 @@ export interface FuelSurchargeRow {
   scopeLabel: string;
 }
 
+export interface FuelSurchargeCurrentRate {
+  vehicleSizeId: number | null;
+  vehicleName: string | null;
+  source: string;
+  row: FuelSurchargeRow;
+}
+
 export interface FuelSurchargeData {
   hasData: boolean;
   today: string;
   pumpPrice: number | null;
   currentStandard: FuelSurchargeRow | null;
+  currentRates: FuelSurchargeCurrentRate[];
   history: FuelSurchargeRow[];
 }
 
