@@ -6,7 +6,7 @@ import { Navigate } from 'react-router-dom';
 import { ChevronDown, ChevronUp, TrendingDown, TrendingUp } from 'lucide-react';
 import { ApiError } from '../api/client';
 import { getFuelSurcharge } from '../api/hub';
-import type { FuelSurchargeData, FuelSurchargeRow } from '../api/types';
+import type { FuelSurchargeCurrentRate, FuelSurchargeData, FuelSurchargeRow } from '../api/types';
 import Icon from '../components/Icon';
 import PageHeader from '../components/PageHeader';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -17,12 +17,13 @@ import RateStepChart, { type RatePoint } from './RateStepChart';
 export const PAGE_SIZE = 10;
 const CHART_POINTS = 12;
 
-type SortKey = 'status' | 'scope' | 'rate' | 'pump' | 'effective';
+type SortKey = 'status' | 'scope' | 'vehicle' | 'rate' | 'pump' | 'effective';
 type Direction = 'ascending' | 'descending';
 
 const COLUMNS: { key: SortKey; label: string; end?: boolean }[] = [
   { key: 'status', label: 'Status' },
   { key: 'scope', label: 'Scope' },
+  { key: 'vehicle', label: 'Vehicle' },
   { key: 'rate', label: 'Rate', end: true },
   { key: 'pump', label: 'Pump price', end: true },
   { key: 'effective', label: 'Effective' },
@@ -51,6 +52,7 @@ function sortValue(r: FuelSurchargeRow, key: SortKey, today: string): string {
   switch (key) {
     case 'status': return String(statusOf(r, today));
     case 'scope': return r.scopeLabel;
+    case 'vehicle': return r.vehicleName ?? '';
     case 'rate': return decimal(r.rate);
     case 'pump': return decimal(r.pumpPrice);
     case 'effective': return isoDate(r.start);
@@ -70,7 +72,7 @@ function compare(key: SortKey, direction: Direction, today: string) {
 }
 
 const isStandard = (r: FuelSurchargeRow): r is FuelSurchargeRow & { rate: number; start: string } =>
-  r.clientId == null && r.active && r.rate != null && r.start != null;
+  r.clientId == null && r.groupId == null && r.vehicleSizeId == null && r.active && r.rate != null && r.start != null;
 
 /** Active standard rates that have started, oldest first. */
 function standardTimeline(data: FuelSurchargeData): RatePoint[] {
@@ -126,13 +128,14 @@ export default function FuelSurchargePage() {
           <Stack align="center" gap={4} py="md">
             <Icon icon={IconGasStation} set="tabler" size={28} />
             <Text fw={600}>No fuel surcharge records are available for your account.</Text>
-            <Text c="dimmed" size="sm">Rates will show here once your courier sets a fuel surcharge for your account.</Text>
+            <Text c="dimmed" size="sm">Rates will show here once a standard or custom fuel rate is set for your account.</Text>
           </Stack>
         </Card>
       )}
       {data?.hasData && (
         <Stack gap="xl">
           <RateReadout data={data} />
+          <YourRates rates={data.currentRates ?? []} />
 
           {rows.length > 0 && (
             <Card component="section" withBorder padding="lg" aria-labelledby="fuel-history-title">
@@ -174,6 +177,7 @@ export default function FuelSurchargePage() {
                           <Table.Td>
                             <Badge variant="outline" color="gray">{r.scopeLabel}</Badge>
                           </Table.Td>
+                          <Table.Td>{r.vehicleName ?? 'All vehicles'}</Table.Td>
                           <Table.Td ta="right" fw={600} className={classes.num}>{formatPercent(r.rate)}</Table.Td>
                           <Table.Td ta="right" className={classes.num}>{formatPump(r.pumpPrice)}</Table.Td>
                           <Table.Td style={{ whiteSpace: 'nowrap' }}>{effective(r)}</Table.Td>
@@ -241,5 +245,38 @@ function Delta({ from, to }: { from: RatePoint; to: number }) {
       {points !== 0 && <Icon icon={points > 0 ? TrendingUp : TrendingDown} size={16} />}
       {`${sign}${Math.abs(points).toFixed(2)} pts since ${formatShortDate(from.start)}`}
     </Text>
+  );
+}
+
+/** Shown only when the account has its own, group or per-vehicle rates; plain standard-only accounts see the readout above. */
+function YourRates({ rates }: { rates: FuelSurchargeCurrentRate[] }) {
+  if (rates.length === 0 || (rates.length === 1 && rates[0].source === 'Standard')) return null;
+  const clientName = rates.find((c) => c.row.clientName)?.row.clientName;
+  return (
+    <Card component="section" withBorder padding="lg" aria-labelledby="fuel-rates-title">
+      <Title order={3} id="fuel-rates-title" mb="sm">Your current rates{clientName ? ` - ${clientName}` : ''}</Title>
+      <Table>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th scope="col">Vehicle</Table.Th>
+            <Table.Th scope="col">Applies as</Table.Th>
+            <Table.Th scope="col" ta="right">Rate</Table.Th>
+            <Table.Th scope="col" ta="right">Pump price</Table.Th>
+            <Table.Th scope="col">In effect from</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rates.map((c) => (
+            <Table.Tr key={c.row.fuelSurchargeId}>
+              <Table.Td>{c.vehicleName ?? (rates.length > 1 ? 'All other vehicles' : 'All vehicles')}</Table.Td>
+              <Table.Td><Badge variant="outline" color="gray">{c.source}</Badge></Table.Td>
+              <Table.Td ta="right" fw={600} className={classes.num}>{formatPercent(c.row.rate)}</Table.Td>
+              <Table.Td ta="right" className={classes.num}>{formatPump(c.row.pumpPrice)}</Table.Td>
+              <Table.Td>{formatShortDate(c.row.start)}</Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Card>
   );
 }

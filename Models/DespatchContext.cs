@@ -14,6 +14,8 @@ public partial class DespatchContext(DbContextOptions<DespatchContext> options) 
 
     public virtual DbSet<TblAfterhoursCourier> TblAfterhoursCouriers { get; set; }
 
+    public virtual DbSet<TblApiKey> TblApiKeys { get; set; }
+
     public virtual DbSet<TblFuelSurcharge> TblFuelSurcharges { get; set; }
 
     public virtual DbSet<TblSetting> TblSettings { get; set; }
@@ -101,6 +103,26 @@ public partial class DespatchContext(DbContextOptions<DespatchContext> options) 
             entity.HasOne(d => d.Courier).WithMany(p => p.TblAfterhoursCouriers)
                 .HasForeignKey(d => d.CourierId)
                 .HasConstraintName("fk_tucCourier");
+        });
+
+        modelBuilder.Entity<TblApiKey>(entity =>
+        {
+            entity.HasKey(e => e.ApiKeyId).HasName("PK_tblApiKey");
+
+            entity.ToTable("tblApiKey");
+
+            entity.HasIndex(e => e.ContactId, "IX_tblApiKey_ContactId");
+
+            entity.Property(e => e.ApiKeyId).ValueGeneratedNever();
+            entity.Property(e => e.CreatedAtUtc).HasColumnType("datetime2(0)");
+            entity.Property(e => e.CreatedBy)
+                .IsRequired()
+                .HasMaxLength(256);
+            entity.Property(e => e.CreatedVia)
+                .IsRequired()
+                .HasMaxLength(20);
+            entity.Property(e => e.RevokedAtUtc).HasColumnType("datetime2(0)");
+            entity.Property(e => e.RevokedBy).HasMaxLength(256);
         });
 
         modelBuilder.Entity<TblFuelSurcharge>(entity =>

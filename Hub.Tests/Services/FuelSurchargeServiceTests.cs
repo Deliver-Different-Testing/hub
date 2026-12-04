@@ -164,7 +164,7 @@ public class FuelSurchargeServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task GetCard_ClientSpecificPumpPrice_TakesPrecedenceOverStandard()
+    public async Task GetCard_PumpPrice_IsTheStandardRows_ClientPumpPriceStaysOnItsOwnRate()
     {
         var rows = new List<FuelSurchargeRow>
         {
@@ -182,7 +182,29 @@ public class FuelSurchargeServiceTests : IDisposable
 
         var model = await GetCardAsync(MockRepo(rows), UrgentUser(clientId: "42"));
 
-        Assert.Equal(2.6000m, model.PumpPrice);
+        Assert.Equal(2.4000m, model.PumpPrice);
+        Assert.Equal(2.6000m, model.CurrentRates.Single(c => c.Row.ClientId == 42).Row.PumpPrice);
+    }
+
+    [Fact]
+    public async Task GetCard_ResolvesPerVehicle_ClientThenGroupThenStandard()
+    {
+        var start = TenantNow.AddMonths(-1);
+        var rows = new List<FuelSurchargeRow>
+        {
+            new() { FuelSurchargeId = 1, Rate = 5m, Start = start, Active = true },
+            new() { FuelSurchargeId = 2, GroupId = 7, Rate = 4m, Start = start, Active = true },
+            new() { FuelSurchargeId = 3, ClientId = 42, VehicleSizeId = 3, VehicleName = "Truck", Rate = 2m, Start = start, Active = true },
+            new() { FuelSurchargeId = 4, GroupId = 7, VehicleSizeId = 1, VehicleName = "Van", Rate = 3m, Start = start, Active = true }
+        };
+
+        var model = await GetCardAsync(MockRepo(rows), UrgentUser(clientId: "42"));
+
+        Assert.Equal(5m, model.CurrentStandard!.Rate);
+        var byVehicle = model.CurrentRates.ToDictionary(c => c.VehicleName ?? "other", c => c.Row.Rate);
+        Assert.Equal(2m, byVehicle["Truck"]);
+        Assert.Equal(3m, byVehicle["Van"]);
+        Assert.Equal(4m, byVehicle["other"]);
     }
 
     [Fact]

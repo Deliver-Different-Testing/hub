@@ -29,6 +29,8 @@ public static class AppServiceExtensions
         services.AddScoped<IAgentCapabilityResolver, AgentCapabilityResolver>();
         services.AddScoped<IAccountService, AccountService>();
         services.AddScoped<IApiKeyAccessResolver, ApiKeyAccessResolver>();
+        services.AddScoped<IApiKeyIssuer, ApiKeyIssuer>();
+        services.AddScoped<ICustomerApiKeyService, CustomerApiKeyService>();
         services.AddScoped<IOutboxResetRegenerator, OutboxResetRegenerator>();
         services.AddScoped<IOutboxRegenerationSource, SqlOutboxRegenerationSource>();
         services.AddScoped<ICurrentUserService, CurrentUserService>();

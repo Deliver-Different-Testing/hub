@@ -31,7 +31,7 @@ describe('FuelSurchargePage', () => {
     serve(fuelData({ hasData: false, currentStandard: null, history: [] }));
     renderWithProviders(<FuelSurchargePage />);
     expect(await screen.findByText('No fuel surcharge records are available for your account.')).toBeInTheDocument();
-    expect(screen.getByText('Rates will show here once your courier sets a fuel surcharge for your account.')).toBeInTheDocument();
+    expect(screen.getByText('Rates will show here once a standard or custom fuel rate is set for your account.')).toBeInTheDocument();
     expect(screen.queryByText('Current standard rate')).not.toBeInTheDocument();
   });
 
@@ -112,7 +112,7 @@ describe('FuelSurchargePage', () => {
     await screen.findByText('Rate history');
     expect(screen.queryByText('Recent fuel surcharge records.')).not.toBeInTheDocument();
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())).toEqual([
-      'Status', 'Scope', 'Rate', 'Pump price', 'Effective',
+      'Status', 'Scope', 'Vehicle', 'Rate', 'Pump price', 'Effective',
     ]);
     expect(screen.queryByRole('columnheader', { name: 'Client' })).not.toBeInTheDocument();
   });
@@ -122,7 +122,7 @@ describe('FuelSurchargePage', () => {
     renderWithProviders(<FuelSurchargePage />);
     await screen.findByText('Rate history');
     const headers = screen.getAllByRole('columnheader');
-    expect(headers).toHaveLength(5);
+    expect(headers).toHaveLength(6);
     headers.forEach((h) => {
       expect(h).toHaveAttribute('aria-sort', 'none');
       expect(within(h).getByRole('button')).toBeInTheDocument();
@@ -151,14 +151,14 @@ describe('FuelSurchargePage', () => {
     const [current, scheduled, past, withdrawn] = bodyRows();
     expect(cell(current, 0)).toHaveTextContent('Current');
     expect(current).toHaveAttribute('data-current', 'true');
-    expect(cell(current, 4)).toHaveTextContent('5 Jan 2026 – ongoing');
+    expect(cell(current, 5)).toHaveTextContent('5 Jan 2026 – ongoing');
     expect(cell(scheduled, 0)).toHaveTextContent('Scheduled');
     expect(scheduled).not.toHaveAttribute('data-current');
     expect(cell(past, 0)).toHaveTextContent('Past');
-    expect(cell(past, 4)).toHaveTextContent('1 Jun 2025 – 4 Jan 2026');
+    expect(cell(past, 5)).toHaveTextContent('1 Jun 2025 – 4 Jan 2026');
     expect(cell(withdrawn, 0)).toHaveTextContent('Withdrawn');
     expect(cell(withdrawn, 1)).toHaveTextContent('Standard');
-    expect(cell(withdrawn, 4)).toHaveTextContent('5 Jan 2026 – 1 Mar 2026');
+    expect(cell(withdrawn, 5)).toHaveTextContent('5 Jan 2026 – 1 Mar 2026');
   });
 
   it('pages the history ten rows at a time with a range label', async () => {
@@ -193,11 +193,11 @@ describe('FuelSurchargePage', () => {
     const rate = await sortBy(user, /Rate/);
     expect(rate).toHaveAttribute('aria-sort', 'ascending');
     expect(screen.getByText('Showing 1–10 of 25')).toBeInTheDocument();
-    expect(cell(bodyRows()[0], 2)).toHaveTextContent('1.00%');
+    expect(cell(bodyRows()[0], 3)).toHaveTextContent('1.00%');
 
     await sortBy(user, /Rate/);
     expect(rate).toHaveAttribute('aria-sort', 'descending');
-    expect(cell(bodyRows()[0], 2)).toHaveTextContent('25.00%');
+    expect(cell(bodyRows()[0], 3)).toHaveTextContent('25.00%');
     screen.getAllByRole('columnheader').filter((h) => h !== rate).forEach((h) => expect(h).toHaveAttribute('aria-sort', 'none'));
   });
 
@@ -230,9 +230,9 @@ describe('FuelSurchargePage', () => {
     await sortBy(user, /Status/);
     expect(bodyRows().map((r) => cell(r, 0).textContent)).toEqual(['Current', 'Scheduled', 'Past', 'Withdrawn']);
     await sortBy(user, /Effective/);
-    expect(cell(bodyRows()[0], 4)).toHaveTextContent('1 Jan 2025');
+    expect(cell(bodyRows()[0], 5)).toHaveTextContent('1 Jan 2025');
     await sortBy(user, /Pump price/);
-    expect(cell(bodyRows()[0], 3)).toHaveTextContent('—');
+    expect(cell(bodyRows()[0], 4)).toHaveTextContent('—');
   });
 
   it('shows an error when the records cannot be loaded', async () => {
@@ -255,5 +255,23 @@ describe('FuelSurchargePage', () => {
       { route: '/FuelSurcharge' },
     );
     expect(await screen.findByText('home page')).toBeInTheDocument();
+  });
+
+  it('lists the own per-vehicle rates', async () => {
+    const truck = fuelRow(5, { clientId: 9, clientName: 'Acme Ltd', vehicleSizeId: 3, vehicleName: 'Truck', rate: 0.05, scopeLabel: 'Client-specific', isCurrent: true });
+    const std = fuelRow(1, { isCurrent: true });
+    serve(fuelData({
+      history: [truck, std],
+      currentRates: [
+        { vehicleSizeId: 3, vehicleName: 'Truck', source: 'Client-specific', row: truck },
+        { vehicleSizeId: null, vehicleName: null, source: 'Standard', row: std },
+      ],
+    }));
+    renderWithProviders(<FuelSurchargePage />);
+    const heading = await screen.findByText('Your current rates - Acme Ltd');
+    const table = within(heading.closest('section') as HTMLElement);
+    expect(table.getByText('Truck')).toBeInTheDocument();
+    expect(table.getByText('All other vehicles')).toBeInTheDocument();
+    expect(table.getByText('5.00%')).toBeInTheDocument();
   });
 });
