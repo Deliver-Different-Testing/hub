@@ -11,14 +11,32 @@ public sealed class FuelSurchargeRepository(DynamicDespatchDbContext context) : 
     {
         try
         {
+            // Same group the rating functions use: the client's first membership.
+            var groupId = clientId == null
+                ? null
+                : await context.FuelSurchargeGroupClients
+                    .AsNoTracking()
+                    .Where(g => g.ClientId == clientId)
+                    .OrderBy(g => g.FuelSurchargeGroupClientId)
+                    .Select(g => (int?)g.FuelSurchargeGroupId)
+                    .FirstOrDefaultAsync(ct);
+
             var query = context.TblFuelSurcharges
                 .AsNoTracking()
-                .Where(f => f.ClientId == null || clientId != null && f.ClientId == clientId)
+                .Where(f => f.ClientId == null && f.FuelSurchargeGroupId == null
+                    || clientId != null && f.ClientId == clientId
+                    || groupId != null && f.ClientId == null && f.FuelSurchargeGroupId == groupId)
                 .OrderByDescending(f => f.Start)
                 .Select(f => new FuelSurchargeRow
                 {
                     FuelSurchargeId = f.FuelSurchargeId,
                     ClientId = f.ClientId,
+                    GroupId = f.FuelSurchargeGroupId,
+                    VehicleSizeId = f.VehicleSizeId,
+                    VehicleName = context.VehicleSizes
+                        .Where(v => v.VehicleSizeId == f.VehicleSizeId)
+                        .Select(v => v.VehicleName)
+                        .FirstOrDefault(),
                     ClientName = f.Client != null ? f.Client.UcclName : null,
                     Rate = f.Rate,
                     PumpPrice = f.PumpPrice,

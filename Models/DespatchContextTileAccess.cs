@@ -19,6 +19,10 @@ public partial class DespatchContext
 
     public virtual DbSet<TblContactBranch> TblContactBranches { get; set; }
 
+    public virtual DbSet<FuelSurchargeGroupClient> FuelSurchargeGroupClients { get; set; }
+
+    public virtual DbSet<VehicleSize> VehicleSizes { get; set; }
+
     partial void OnModelCreatingPartial(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<RolePermission>(entity =>
@@ -42,6 +46,25 @@ public partial class DespatchContext
         {
             entity.HasKey(e => new { e.ClientContactId, e.ContactRoleId });
             entity.ToTable("tblContactContactRole");
+        });
+
+        modelBuilder.Entity<TblFuelSurcharge>()
+            .Property(e => e.FuelSurchargeGroupId).HasColumnName("FuelSurchargeGroupID");
+
+        modelBuilder.Entity<FuelSurchargeGroupClient>(entity =>
+        {
+            entity.HasKey(e => e.FuelSurchargeGroupClientId);
+            entity.ToTable("FuelSurchargeGroupClient");
+            entity.Property(e => e.FuelSurchargeGroupClientId).HasColumnName("FuelSurchargeGroupClientID");
+            entity.Property(e => e.FuelSurchargeGroupId).HasColumnName("FuelSurchargeGroupID");
+            entity.Property(e => e.ClientId).HasColumnName("ClientID");
+        });
+
+        modelBuilder.Entity<VehicleSize>(entity =>
+        {
+            entity.HasKey(e => e.VehicleSizeId);
+            entity.ToTable("VehicleSize");
+            entity.Property(e => e.VehicleSizeId).HasColumnName("VehicleSizeID");
         });
 
         modelBuilder.Entity<TblContactBranch>(entity =>
