@@ -195,6 +195,14 @@ public class HomeServiceTests : IDisposable
         Assert.Equal(tenantNow, home!.Today);
     }
 
+    private static IFeatureResolver AccountsAndBookingFeatures()
+    {
+        var featureResolver = Substitute.For<IFeatureResolver>();
+        featureResolver.ResolveForClientAsync(Arg.Any<int?>(), Arg.Any<bool>(), Arg.Any<string?>())
+            .Returns(new HashSet<string>(["hub-tile-accounts", "hub-tile-booking"], StringComparer.OrdinalIgnoreCase));
+        return featureResolver;
+    }
+
     [Fact]
     public async Task GetHome_PassesCurrentTenantIdClaim_ToTenantService()
     {
@@ -209,9 +217,7 @@ public class HomeServiceTests : IDisposable
     [Fact]
     public async Task GetHome_ResolvesTilesFromTheCatalogue_WithAbsoluteIconPaths()
     {
-        var featureResolver = Substitute.For<IFeatureResolver>();
-        featureResolver.ResolveForClientAsync(Arg.Any<int?>(), Arg.Any<bool>(), Arg.Any<string?>())
-            .Returns(new HashSet<string>(["hub-tile-accounts", "hub-tile-booking"], StringComparer.OrdinalIgnoreCase));
+        var featureResolver = AccountsAndBookingFeatures();
         var service = CreateService(featureResolver: featureResolver);
 
         var home = await service.GetHomeAsync(Staff());
@@ -229,9 +235,7 @@ public class HomeServiceTests : IDisposable
     [Fact]
     public async Task GetHome_TileDeniedByTileAccess_IsRemoved()
     {
-        var featureResolver = Substitute.For<IFeatureResolver>();
-        featureResolver.ResolveForClientAsync(Arg.Any<int?>(), Arg.Any<bool>(), Arg.Any<string?>())
-            .Returns(new HashSet<string>(["hub-tile-accounts", "hub-tile-booking"], StringComparer.OrdinalIgnoreCase));
+        var featureResolver = AccountsAndBookingFeatures();
         var tileAccess = Substitute.For<ITileAccessResolver>();
         tileAccess.ResolveAsync(Arg.Any<int>(), Arg.Any<int?>(), Arg.Any<ISet<string>>())
             .Returns([new TileAccess("hub-tile-accounts", false, TileAccessReason.RoleLacksTile)]);

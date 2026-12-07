@@ -1,6 +1,5 @@
 using Hub.Features.ApiKeys;
 using Hub.Interfaces;
-using Hub.Models;
 using Hub.Repositories;
 using Hub.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;

@@ -28,6 +28,13 @@ function captureLogin(response: () => Response = () => HttpResponse.json({ redir
   return bodies;
 }
 
+async function submitLogin() {
+  const user = userEvent.setup();
+  renderWithProviders(<LoginPage />);
+  await fill(user);
+  await user.click(screen.getByRole('button', { name: 'Log in' }));
+}
+
 describe('LoginPage', () => {
   it('renders the welcome copy, fields and links', () => {
     renderWithProviders(<LoginPage />);
@@ -169,10 +176,7 @@ describe('LoginPage', () => {
 
   it('shows the server error and re-enables the form on a failed login', async () => {
     captureLogin(() => HttpResponse.json({ error: 'The email or password is incorrect. Check them and try again.' }, { status: 400 }));
-    const user = userEvent.setup();
-    renderWithProviders(<LoginPage />);
-    await fill(user);
-    await user.click(screen.getByRole('button', { name: 'Log in' }));
+    await submitLogin();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The email or password is incorrect. Check them and try again.');
     expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled();
@@ -181,10 +185,7 @@ describe('LoginPage', () => {
 
   it('falls back to a generic message when the failure has no body', async () => {
     server.use(antiforgeryHandler(), http.post('/api/auth/login', () => new HttpResponse(null, { status: 500 })));
-    const user = userEvent.setup();
-    renderWithProviders(<LoginPage />);
-    await fill(user);
-    await user.click(screen.getByRole('button', { name: 'Log in' }));
+    await submitLogin();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The email or password is incorrect. Check them and try again.');
   });

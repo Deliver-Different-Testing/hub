@@ -1,5 +1,4 @@
 using Hub.Features.AgentAccess.Capabilities;
-using Hub.Interfaces;
 
 namespace Hub.Tests.Features.AgentAccess.Capabilities;
 
@@ -28,29 +27,46 @@ public partial class AgentCapabilityResolverTests
         foreach (var verb in ToolVerbs) Set(ctx, roleId, verb, 1);
     }
 
+    private static async Task<AgentCapabilityDecision> ResolveWithGrantedTools(
+        DynamicDespatchDbContext ctx, Action<DynamicDespatchDbContext>? configure = null, string[]? enabledTiles = null)
+    {
+        Seed(ctx, roles: [RoleA]);
+        GrantTools(ctx, RoleA);
+        configure?.Invoke(ctx);
+        await ctx.SaveChangesAsync(Ct);
+        return await ResolveDetailed(ctx, enabledTiles);
+    }
+
+    private static void SeedToolsWithTiles(DynamicDespatchDbContext ctx, byte configuratorLevel, string? screenKeysOf = null)
+    {
+        Seed(ctx, roles: [RoleA]);
+        GrantTools(ctx, RoleA);
+        Set(ctx, RoleA, IntegrationManager, 1);
+        Set(ctx, RoleA, DespatchWeb, 1);
+        Set(ctx, RoleA, Configurator, configuratorLevel);
+        if (screenKeysOf is null) return;
+
+        foreach (var key in AgentToolCatalogue.Tools.Single(t => t.Verb == screenKeysOf).ScreenKeys) Set(ctx, RoleA, key, 1);
+    }
+
+    private static void AssertOtherToolsAllowed(AgentCapabilityDecision result) =>
+        Assert.All(result.Tools.Where(t => t.Key != DriverAppConfig).Select(t => t.Value), t => Assert.Equal(new AgentToolDecision(true, true, null), t));
+
     [Fact]
     public async Task Tools_with_no_screen_rows_follow_the_despatch_tile()
     {
         await using var ctx = NewContext(nameof(Tools_with_no_screen_rows_follow_the_despatch_tile));
-        Seed(ctx, roles: [RoleA]);
-        GrantTools(ctx, RoleA);
-        await ctx.SaveChangesAsync(Ct);
-
-        var result = await ResolveDetailed(ctx);
+        var result = await ResolveWithGrantedTools(ctx);
 
         Assert.Equal(OpenToolVerbs.Append(AgentCapabilities.Connect).Order(), result.Capabilities.Order());
-        Assert.All(result.Tools.Where(t => t.Key != DriverAppConfig).Select(t => t.Value), t => Assert.Equal(new AgentToolDecision(true, true, null), t));
+        AssertOtherToolsAllowed(result);
     }
 
     [Fact]
     public async Task A_tile_the_tenant_does_not_have_blocks_the_tools_with_a_reason()
     {
         await using var ctx = NewContext(nameof(A_tile_the_tenant_does_not_have_blocks_the_tools_with_a_reason));
-        Seed(ctx, roles: [RoleA]);
-        GrantTools(ctx, RoleA);
-        await ctx.SaveChangesAsync(Ct);
-
-        var result = await ResolveDetailed(ctx, enabledTiles: [IntegrationManager, Configurator]);
+        var result = await ResolveWithGrantedTools(ctx, enabledTiles: [IntegrationManager, Configurator]);
 
         Assert.Equal(VerbsOn(AgentToolCatalogue.ConfiguratorTile).Append(AgentCapabilities.Connect).Append(KnowledgeBase).Order(), result.Capabilities.Order());
         Assert.All(
@@ -96,10 +112,7 @@ public partial class AgentCapabilityResolverTests
     public async Task A_tool_with_no_tile_is_denied_with_the_verb_reason_when_its_verb_is_off()
     {
         await using var ctx = NewContext(nameof(A_tool_with_no_tile_is_denied_with_the_verb_reason_when_its_verb_is_off));
-        Seed(ctx, roles: [RoleA]);
-        DenyAllVerbs(ctx, RoleA);
-        Set(ctx, RoleA, AgentCapabilities.Connect, 1);
-        await ctx.SaveChangesAsync(Ct);
+        await SeedConnectOnly(ctx, roles: [RoleA]);
 
         var result = await ResolveDetailed(ctx, enabledTiles: []);
 
@@ -111,11 +124,7 @@ public partial class AgentCapabilityResolverTests
     public async Task A_configured_role_holding_the_tile_with_no_screen_rows_keeps_the_tools()
     {
         await using var ctx = NewContext(nameof(A_configured_role_holding_the_tile_with_no_screen_rows_keeps_the_tools));
-        Seed(ctx, roles: [RoleA]);
-        GrantTools(ctx, RoleA);
-        Set(ctx, RoleA, IntegrationManager, 1);
-        Set(ctx, RoleA, DespatchWeb, 1);
-        Set(ctx, RoleA, Configurator, 0);
+        SeedToolsWithTiles(ctx, configuratorLevel: 0);
         await ctx.SaveChangesAsync(Ct);
 
         Assert.Equal(VerbsOn(AgentToolCatalogue.DespatchTile).Append(AgentCapabilities.Connect).Append(KnowledgeBase).Order(), (await Resolve(ctx)).Order());
@@ -125,31 +134,24 @@ public partial class AgentCapabilityResolverTests
     public async Task An_explicit_none_on_a_dw_menu_key_no_longer_blocks_any_tool()
     {
         await using var ctx = NewContext(nameof(An_explicit_none_on_a_dw_menu_key_no_longer_blocks_any_tool));
-        Seed(ctx, roles: [RoleA]);
-        GrantTools(ctx, RoleA);
-        Set(ctx, RoleA, "dw-job-search", 0);
-        Set(ctx, RoleA, "dw-recurring-jobs", 0);
-        Set(ctx, RoleA, "dw-driver-management", 0);
-        await ctx.SaveChangesAsync(Ct);
-
-        var result = await ResolveDetailed(ctx);
+        var result = await ResolveWithGrantedTools(ctx, c =>
+        {
+            Set(c, RoleA, "dw-job-search", 0);
+            Set(c, RoleA, "dw-recurring-jobs", 0);
+            Set(c, RoleA, "dw-driver-management", 0);
+        });
 
         foreach (var verb in JobSearchTools) Assert.Contains(verb, result.Capabilities);
         Assert.Contains("agent-tool-recurring-check", result.Capabilities);
         Assert.Contains("agent-tool-driver-day", result.Capabilities);
-        Assert.All(result.Tools.Where(t => t.Key != DriverAppConfig).Select(t => t.Value), t => Assert.Equal(new AgentToolDecision(true, true, null), t));
+        AssertOtherToolsAllowed(result);
     }
 
     [Fact]
     public async Task A_tool_verb_that_is_off_is_not_granted_even_when_the_tile_is_on()
     {
         await using var ctx = NewContext(nameof(A_tool_verb_that_is_off_is_not_granted_even_when_the_tile_is_on));
-        Seed(ctx, roles: [RoleA]);
-        GrantTools(ctx, RoleA);
-        Set(ctx, RoleA, "agent-tool-job-story", 0);
-        await ctx.SaveChangesAsync(Ct);
-
-        var result = await ResolveDetailed(ctx);
+        var result = await ResolveWithGrantedTools(ctx, c => Set(c, RoleA, "agent-tool-job-story", 0));
 
         Assert.DoesNotContain("agent-tool-job-story", result.Capabilities);
         Assert.Equal(new AgentToolDecision(false, true, "agent-tool-job-story is off for this role"), result.Tools["agent-tool-job-story"]);
@@ -163,12 +165,7 @@ public partial class AgentCapabilityResolverTests
     public async Task A_configurator_tool_is_granted_when_the_verb_the_tile_and_every_screen_key_are_granted(string verb, string _)
     {
         await using var ctx = NewContext($"{nameof(A_configurator_tool_is_granted_when_the_verb_the_tile_and_every_screen_key_are_granted)}-{verb}-{_}");
-        Seed(ctx, roles: [RoleA]);
-        GrantTools(ctx, RoleA);
-        Set(ctx, RoleA, IntegrationManager, 1);
-        Set(ctx, RoleA, DespatchWeb, 1);
-        Set(ctx, RoleA, Configurator, 1);
-        foreach (var key in AgentToolCatalogue.Tools.Single(t => t.Verb == verb).ScreenKeys) Set(ctx, RoleA, key, 1);
+        SeedToolsWithTiles(ctx, configuratorLevel: 1, screenKeysOf: verb);
         await ctx.SaveChangesAsync(Ct);
 
         var result = await ResolveDetailed(ctx);
@@ -184,12 +181,7 @@ public partial class AgentCapabilityResolverTests
     public async Task A_configurator_tool_is_denied_when_the_configurator_tile_is_denied(string verb)
     {
         await using var ctx = NewContext($"{nameof(A_configurator_tool_is_denied_when_the_configurator_tile_is_denied)}-{verb}");
-        Seed(ctx, roles: [RoleA]);
-        GrantTools(ctx, RoleA);
-        Set(ctx, RoleA, IntegrationManager, 1);
-        Set(ctx, RoleA, DespatchWeb, 1);
-        Set(ctx, RoleA, Configurator, 0);
-        foreach (var key in AgentToolCatalogue.Tools.Single(t => t.Verb == verb).ScreenKeys) Set(ctx, RoleA, key, 1);
+        SeedToolsWithTiles(ctx, configuratorLevel: 0, screenKeysOf: verb);
         await ctx.SaveChangesAsync(Ct);
 
         var result = await ResolveDetailed(ctx);
@@ -376,11 +368,7 @@ public partial class AgentCapabilityResolverTests
     public async Task A_DF_admin_only_tool_does_not_affect_the_other_tools_for_a_tenant_admin()
     {
         await using var ctx = NewContext(nameof(A_DF_admin_only_tool_does_not_affect_the_other_tools_for_a_tenant_admin));
-        Seed(ctx, roles: [RoleA]);
-        GrantTools(ctx, RoleA);
-        await ctx.SaveChangesAsync(Ct);
-
-        var result = await ResolveDetailed(ctx);
+        var result = await ResolveWithGrantedTools(ctx);
 
         Assert.Equal(OpenToolVerbs.Append(AgentCapabilities.Connect).Order(), result.Capabilities.Order());
         Assert.Contains("agent-tool-notification-for-event", result.Capabilities);

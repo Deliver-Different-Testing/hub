@@ -15,14 +15,13 @@ namespace Hub.Tests.Features.AgentAccess.Capabilities;
 // not when the app pass expires. Server to server: the caller's Kubernetes service-account token (audience
 // dfrnt-hub-agent-access), or X-Api-Key while the apps move over.
 [Collection("PartnerDirectoryApiKey")]
-public class AgentAccessCapabilitiesApiControllerTests : IDisposable
+public class AgentAccessCapabilitiesApiControllerTests : PartnerApiKeyTestBase
 {
     private const string Key = "shared-key";
     private const string Cluster = "https://oidc.eks.ap-southeast-2.amazonaws.com/id/ABC";
     private const string Configurator = "system:serviceaccount:dfrntdrive-configurator-804-urgent-staging:dfrntdrive-configurator";
     private const string DespatchWeb = "system:serviceaccount:despatchweb-594-urgent-staging:despatchweb";
     private static readonly RsaSecurityKey ClusterKey = new(RSA.Create(2048)) { KeyId = "k1" };
-    private readonly string? _original = Environment.GetEnvironmentVariable("PartnerDirectoryApiKey");
     private readonly IAgentPassIdentityLoader _identities = Substitute.For<IAgentPassIdentityLoader>();
     private readonly AgentAccessCapabilitiesApiController _sut;
 
@@ -100,14 +99,6 @@ public class AgentAccessCapabilitiesApiControllerTests : IDisposable
         Assert.IsType<UnauthorizedResult>(await _sut.Get(12, "55", 9, Key, Bearer(audience: AgentAccessAdminTokenValidator.Audience), Ct));
         await _identities.DidNotReceiveWithAnyArgs().LoadAsync(0, null!, 0, Ct);
     }
-
-    public void Dispose()
-    {
-        Environment.SetEnvironmentVariable("PartnerDirectoryApiKey", _original);
-        GC.SuppressFinalize(this);
-    }
-
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
     [InlineData(null)]

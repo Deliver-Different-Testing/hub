@@ -70,7 +70,7 @@ public class AgentAccessAuthorizeController(
                     "Agent access: authorize refused by decider ({Error}: {Description}) for client {ClientId}; signed in {SignedIn}, UserID {UserId}, CurrentTenantID {UserTenantId}, ClientTypeId {ClientTypeId}, ContactID {ContactId}, hub tenant {HubTenantId}",
                     decision.Error, decision.Description, request.ClientId, user is not null,
                     user?.UserId, user?.TenantId, user?.ClientTypeId, user?.ContactId, hubTenant?.TenantId);
-                return Refuse(decision.Error!, decision.Description);
+                return this.Refuse(decision.Error!, decision.Description);
 
             case AgentAccessAuthorizeOutcome.LoginRequired:
                 return Challenge(
@@ -159,7 +159,7 @@ public class AgentAccessAuthorizeController(
 
             if (!string.Equals(Request.Form["decision"], "switch", StringComparison.Ordinal))
             {
-                return Refuse(Errors.AccessDenied, "The user did not switch tenant.");
+                return this.Refuse(Errors.AccessDenied, "The user did not switch tenant.");
             }
 
             if (member)
@@ -207,7 +207,7 @@ public class AgentAccessAuthorizeController(
 
         return allowed
             ? await IssueAsync(request, user, application, createAuthorization: true)
-            : Refuse(Errors.AccessDenied, "The user denied the request.");
+            : this.Refuse(Errors.AccessDenied, "The user denied the request.");
     }
 
     private async Task<IActionResult> IssueAsync(OpenIddictRequest request, AgentAccessUser user, object application, bool createAuthorization)
@@ -298,7 +298,7 @@ public class AgentAccessAuthorizeController(
             Log.Warning(
                 "Agent access: authorize refused, cookie has no ContactID claim (UserID {UserId}, CurrentTenantID {TenantId}, ClientTypeId {ClientTypeId})",
                 user.UserId, user.TenantId, user.ClientTypeId);
-            return Refuse(Errors.AccessDenied, "This user cannot connect AI apps.");
+            return this.Refuse(Errors.AccessDenied, "This user cannot connect AI apps.");
         }
 
         var load = await identities.LoadAsync(user.TenantId!.Value, user.UserId, contactId, HttpContext.RequestAborted);
@@ -312,23 +312,14 @@ public class AgentAccessAuthorizeController(
         return load.Eligibility switch
         {
             AgentGrantEligibility.Eligible => null,
-            AgentGrantEligibility.NotPermitted => Refuse(Errors.AccessDenied,
+            AgentGrantEligibility.NotPermitted => this.Refuse(Errors.AccessDenied,
                 "Your role does not allow AI app access. Ask your administrator to turn on 'Connect an AI app' for your role."),
-            AgentGrantEligibility.TenantOff => Refuse(Errors.AccessDenied, "AI app access is switched off for this tenant."),
-            AgentGrantEligibility.NoLongerEligible => Refuse(Errors.AccessDenied, "This user cannot connect AI apps."),
-            _ => Refuse(Errors.TemporarilyUnavailable, "The user could not be checked right now; try again shortly.")
+            AgentGrantEligibility.TenantOff => this.Refuse(Errors.AccessDenied, "AI app access is switched off for this tenant."),
+            AgentGrantEligibility.NoLongerEligible => this.Refuse(Errors.AccessDenied, "This user cannot connect AI apps."),
+            _ => this.Refuse(Errors.TemporarilyUnavailable, "The user could not be checked right now; try again shortly.")
         };
     }
 
     private static int? Number(ClaimsPrincipal principal, string type) =>
         int.TryParse(principal.FindFirstValue(type), out var value) ? value : null;
-
-    private IActionResult Refuse(string error, string? description) =>
-        Forbid(
-            new AuthenticationProperties(new Dictionary<string, string?>
-            {
-                [OpenIddictServerAspNetCoreConstants.Properties.Error] = error,
-                [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = description
-            }),
-            OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 }

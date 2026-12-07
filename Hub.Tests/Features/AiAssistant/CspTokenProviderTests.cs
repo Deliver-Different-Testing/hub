@@ -107,13 +107,9 @@ public sealed class CspTokenProviderTests : IDisposable
         Assert.Contains("subject_token=assertion-2", requests[1].Form);
     }
 
-    [Fact]
-    public async Task CachesUntilFiveMinutesBeforeExpiry()
+    private async Task AssertCachedFor(CspTokenProvider sut, int seconds)
     {
-        var sut = CreateSut();
-        await sut.GetTokenAsync(CancellationToken.None);
-
-        _time.Advance(TimeSpan.FromSeconds(3600 - 300 - 1));
+        _time.Advance(TimeSpan.FromSeconds(seconds));
         await sut.GetTokenAsync(CancellationToken.None);
         Assert.Single(_handler.Requests);
 
@@ -123,19 +119,22 @@ public sealed class CspTokenProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task CachesUntilFiveMinutesBeforeExpiry()
+    {
+        var sut = CreateSut();
+        await sut.GetTokenAsync(CancellationToken.None);
+
+        await AssertCachedFor(sut, 3600 - 300 - 1);
+    }
+
+    [Fact]
     public async Task ShortLivedTokens_RefreshAtHalfLife()
     {
         _handler.Responder = _ => Token("t", expiresIn: 600);
         var sut = CreateSut();
         await sut.GetTokenAsync(CancellationToken.None);
 
-        _time.Advance(TimeSpan.FromSeconds(299));
-        await sut.GetTokenAsync(CancellationToken.None);
-        Assert.Single(_handler.Requests);
-
-        _time.Advance(TimeSpan.FromSeconds(2));
-        await sut.GetTokenAsync(CancellationToken.None);
-        Assert.Equal(2, _handler.Requests.Count);
+        await AssertCachedFor(sut, 299);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json;
 using Hub.Features.AgentAccess.Oauth;
 using Microsoft.EntityFrameworkCore;
@@ -48,6 +49,21 @@ public interface IAgentGrantAdmin
 
 public sealed class AgentGrantAdmin(IServiceScopeFactory scopes, IAgentGrantStore grants) : IAgentGrantAdmin
 {
+    private sealed record GrantRow(Guid Id, string? Subject, string? ClientName, string? ClientId, DateTime? CreationDate, string? Properties)
+    {
+        public string Label => ClientName ?? ClientId ?? "AI app";
+
+        public DateTimeOffset? CreatedUtc =>
+            CreationDate is { } created ? new DateTimeOffset(DateTime.SpecifyKind(created, DateTimeKind.Utc)) : null;
+    }
+
+    private static readonly Expression<Func<OpenIddictEntityFrameworkCoreAuthorization<Guid>, GrantRow>> ToRow =
+        a => new GrantRow(
+            a.Id, a.Subject,
+            a.Application == null ? null : a.Application.DisplayName,
+            a.Application == null ? null : a.Application.ClientId,
+            a.CreationDate, a.Properties);
+
     public Task<IReadOnlyList<AgentGrantSummary>> ListAsync(
         int tenantId, string userId, bool allUsers, CancellationToken cancellationToken = default) =>
         QueryAsync(tenantId, userId, allUsers, null, cancellationToken);
@@ -65,21 +81,12 @@ public sealed class AgentGrantAdmin(IServiceScopeFactory scopes, IAgentGrantStor
             .Where(a => allUsers || a.Subject == userId)
             .OrderByDescending(a => a.CreationDate)
             .Take(limit ?? int.MaxValue)
-            .Select(a => new
-            {
-                a.Id,
-                a.Subject,
-                ClientName = a.Application == null ? null : a.Application.DisplayName,
-                ClientId = a.Application == null ? null : a.Application.ClientId,
-                a.CreationDate,
-                a.Properties
-            })
+            .Select(ToRow)
             .ToListAsync(cancellationToken);
 
         return rows
             .Select(r => new AgentGrantSummary(
-                r.Id.ToString(), r.Subject ?? string.Empty, r.ClientName ?? r.ClientId ?? "AI app",
-                r.CreationDate is { } created ? new DateTimeOffset(DateTime.SpecifyKind(created, DateTimeKind.Utc)) : null,
+                r.Id.ToString(), r.Subject ?? string.Empty, r.Label, r.CreatedUtc,
                 LastUsed(r.Properties),
                 ContactIdOf(r.Properties)))
             .ToList();
@@ -94,20 +101,12 @@ public sealed class AgentGrantAdmin(IServiceScopeFactory scopes, IAgentGrantStor
             .Where(a => a.Properties == null || !a.Properties.Contains("notified_utc"))
             .OrderBy(a => a.CreationDate)
             .Take(50)
-            .Select(a => new
-            {
-                a.Id,
-                a.Subject,
-                ClientName = a.Application == null ? null : a.Application.DisplayName,
-                ClientId = a.Application == null ? null : a.Application.ClientId,
-                a.CreationDate
-            })
+            .Select(ToRow)
             .ToListAsync(cancellationToken);
 
         return rows
             .Select(r => new AgentConnection(
-                r.Id.ToString(), r.Subject ?? string.Empty, r.ClientName ?? r.ClientId ?? "AI app",
-                r.CreationDate is { } created ? new DateTimeOffset(DateTime.SpecifyKind(created, DateTimeKind.Utc)) : null))
+                r.Id.ToString(), r.Subject ?? string.Empty, r.Label, r.CreatedUtc))
             .ToList();
     }
 

@@ -54,6 +54,13 @@ function stubReducedMotion(reduce: boolean) {
   );
 }
 
+const renderLoadedLottie = async (data: object = animation) => {
+  server.use(http.get('/images/:file', () => HttpResponse.json(data)));
+  const view = renderWithProviders(<LoginLottie />);
+  await waitFor(() => expect(loadAnimation).toHaveBeenCalledTimes(1));
+  return view;
+};
+
 describe('LoginLottie', () => {
   beforeEach(() => {
     loadAnimation.mockReset().mockReturnValue({ destroy });
@@ -91,36 +98,25 @@ describe('LoginLottie', () => {
 
   it('loads the dark animation in dark mode', async () => {
     localStorage.setItem('hub-color-mode', 'dark');
-    server.use(http.get('/images/:file', () => HttpResponse.json(animation)));
-    renderWithProviders(<LoginLottie />);
-
-    await waitFor(() => expect(loadAnimation).toHaveBeenCalledTimes(1));
+    await renderLoadedLottie();
     expect(screen.getByTestId('login-lottie')).toHaveAttribute('data-src', LOTTIE_DARK);
   });
 
   it('holds still for users who prefer reduced motion', async () => {
     stubReducedMotion(true);
-    server.use(http.get('/images/:file', () => HttpResponse.json(animation)));
-    renderWithProviders(<LoginLottie />);
-
-    await waitFor(() => expect(loadAnimation).toHaveBeenCalledTimes(1));
+    await renderLoadedLottie();
     expect(loadAnimation).toHaveBeenCalledWith(expect.objectContaining({ loop: false, autoplay: false }));
   });
 
   it('tears the animation down when the page unmounts', async () => {
-    server.use(http.get('/images/:file', () => HttpResponse.json(animation)));
-    const { unmount } = renderWithProviders(<LoginLottie />);
-    await waitFor(() => expect(loadAnimation).toHaveBeenCalledTimes(1));
+    const { unmount } = await renderLoadedLottie();
 
     unmount();
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 
   it('drops the solid backdrop so the mark sits straight on the card', async () => {
-    server.use(http.get('/images/:file', () => HttpResponse.json(withBackdrop)));
-    renderWithProviders(<LoginLottie />);
-
-    await waitFor(() => expect(loadAnimation).toHaveBeenCalledTimes(1));
+    await renderLoadedLottie(withBackdrop);
     const { animationData } = loadAnimation.mock.calls[0][0];
     expect(animationData.layers.map((l: { nm: string }) => l.nm)).toEqual(['Lip L', 'Eye']);
   });

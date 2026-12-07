@@ -45,12 +45,7 @@ public class AgentConnectionDirectoryTests : IDisposable
         var used = created.AddDays(3);
         _admin.ListNewestAsync(12, 501, Arg.Any<CancellationToken>())
             .Returns([new AgentGrantSummary("g1", "55", "Claude", created, used, 9)]);
-        _master.GetUserByIdAsync(55).Returns(new User { UserId = 55, Email = "sam@urgent.test" });
-        _tenant.FetchAgentContactAsync(9).Returns(new TucClientContact
-        {
-            UcctId = 9, UcctClientId = 3, UcctFirstname = "Sam", UcctSurname = "Staff",
-            UcctClient = new TucClient { UcclId = 3, UcclInternal = true }
-        });
+        GivenSamIsAnInternalContact();
         _capabilities.RoleNamesAsync(9, Arg.Any<CancellationToken>()).Returns(["Dispatcher", "Admin"]);
         _loader.LoadAsync(12, "55", 9, Arg.Any<CancellationToken>()).Returns(new AgentPassLoad(
             AgentGrantEligibility.Eligible, null, new HashSet<string> { AgentCapabilities.SeeCosts, AgentCapabilities.Connect }));
@@ -65,12 +60,29 @@ public class AgentConnectionDirectoryTests : IDisposable
             new ViewComparer());
     }
 
+    private void GivenSamIsAnInternalContact()
+    {
+        GivenSamsUserAccount();
+        _tenant.FetchAgentContactAsync(9).Returns(new TucClientContact
+        {
+            UcctId = 9, UcctClientId = 3, UcctFirstname = "Sam", UcctSurname = "Staff",
+            UcctClient = new TucClient { UcclId = 3, UcclInternal = true }
+        });
+    }
+
+    private void GivenSamsUserAccount() =>
+        _master.GetUserByIdAsync(55).Returns(new User { UserId = 55, Email = "sam@urgent.test" });
+
+    private void GivenOneGrantHeldBySam()
+    {
+        _admin.ListNewestAsync(12, 501, Arg.Any<CancellationToken>()).Returns([new AgentGrantSummary("g1", "55", "Claude", null, null, 9)]);
+        GivenSamsUserAccount();
+    }
+
     [Fact]
     public async Task A_grant_whose_contact_is_gone_is_still_listed_so_it_can_be_revoked()
     {
-        _admin.ListNewestAsync(12, 501, Arg.Any<CancellationToken>())
-            .Returns([new AgentGrantSummary("g1", "55", "Claude", null, null, 9)]);
-        _master.GetUserByIdAsync(55).Returns(new User { UserId = 55, Email = "sam@urgent.test" });
+        GivenOneGrantHeldBySam();
 
         var view = Assert.Single((await Sut().ListAsync(12, Ct))!.Connections);
 
@@ -107,12 +119,7 @@ public class AgentConnectionDirectoryTests : IDisposable
             new AgentGrantSummary("g1", "55", "Claude", null, null, 9),
             new AgentGrantSummary("g2", "55", "ChatGPT", null, null, 9)
         ]);
-        _master.GetUserByIdAsync(55).Returns(new User { UserId = 55, Email = "sam@urgent.test" });
-        _tenant.FetchAgentContactAsync(9).Returns(new TucClientContact
-        {
-            UcctId = 9, UcctClientId = 3, UcctFirstname = "Sam", UcctSurname = "Staff",
-            UcctClient = new TucClient { UcclId = 3, UcclInternal = true }
-        });
+        GivenSamIsAnInternalContact();
         _capabilities.RoleNamesAsync(9, Arg.Any<CancellationToken>()).Returns(["Dispatcher"]);
 
         var result = await Sut().ListAsync(12, Ct);
@@ -190,8 +197,7 @@ public class AgentConnectionDirectoryTests : IDisposable
     [InlineData(AgentGrantEligibility.NotPermitted)]
     public async Task A_holder_who_would_be_refused_shows_no_capabilities_and_why(AgentGrantEligibility eligibility)
     {
-        _admin.ListNewestAsync(12, 501, Arg.Any<CancellationToken>()).Returns([new AgentGrantSummary("g1", "55", "Claude", null, null, 9)]);
-        _master.GetUserByIdAsync(55).Returns(new User { UserId = 55, Email = "sam@urgent.test" });
+        GivenOneGrantHeldBySam();
         _tenant.FetchAgentContactAsync(9).Returns(new TucClientContact { UcctId = 9, UcctClientId = 3, UcctFirstname = "Sam", UcctSurname = "Staff" });
         _loader.LoadAsync(12, "55", 9, Arg.Any<CancellationToken>())
             .Returns(new AgentPassLoad(eligibility, null, new HashSet<string> { AgentCapabilities.Connect }));
@@ -216,8 +222,7 @@ public class AgentConnectionDirectoryTests : IDisposable
     [Fact]
     public async Task A_contact_with_a_blank_name_falls_back_to_the_users_email()
     {
-        _admin.ListNewestAsync(12, 501, Arg.Any<CancellationToken>()).Returns([new AgentGrantSummary("g1", "55", "Claude", null, null, 9)]);
-        _master.GetUserByIdAsync(55).Returns(new User { UserId = 55, Email = "sam@urgent.test" });
+        GivenOneGrantHeldBySam();
         _tenant.FetchAgentContactAsync(9).Returns(new TucClientContact { UcctId = 9, UcctFirstname = " ", UcctSurname = "" });
 
         Assert.Equal("sam@urgent.test", Assert.Single((await Sut().ListAsync(12, Ct))!.Connections).UserName);

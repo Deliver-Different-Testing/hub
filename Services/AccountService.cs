@@ -1,7 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Hub.Features.ApiKeys;
@@ -10,7 +8,6 @@ using Hub.Shared;
 using Hub.ViewModels;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.IdentityModel.Tokens;
 using Serilog;
 
 namespace Hub.Services;
@@ -762,14 +759,8 @@ public class AccountService(
 
         // Verify this Hub serves the tenant the token was issued for. Prevents a token
         // generated for one tenant being replayed at another tenant's Hub.
-        var hostTenant = ExtractTenantFromHost(httpContext.Request.Host.Host);
-        if (hostTenant == null ||
-            !string.Equals(hostTenant, masterUser.CurrentTenant.Code, StringComparison.OrdinalIgnoreCase) ||
-            masterUser.CurrentTenant.TenantId != payload.TenantId)
+        if (!TokenTenantMatchesHost(httpContext, masterUser, payload.TenantId, payload.UserId, "AcceptTenantSwitchToken"))
         {
-            Log.Warning(
-                "AcceptTenantSwitchToken: token tenant {TokenTenant}/{TokenCode} does not match host {HostTenant} (user {UserId})",
-                payload.TenantId, masterUser.CurrentTenant.Code, hostTenant, payload.UserId);
             return false;
         }
 
@@ -791,6 +782,23 @@ public class AccountService(
         await SignInUserAsync(httpContext, claims, payload.RememberMe);
 
         return true;
+    }
+
+    private bool TokenTenantMatchesHost(HttpContext httpContext, Hub.Models.Master.User masterUser, int tokenTenantId, int userId, string flow)
+    {
+        var tenant = masterUser.CurrentTenant!;
+        var hostTenant = ExtractTenantFromHost(httpContext.Request.Host.Host);
+        if (hostTenant != null &&
+            string.Equals(hostTenant, tenant.Code, StringComparison.OrdinalIgnoreCase) &&
+            tenant.TenantId == tokenTenantId)
+        {
+            return true;
+        }
+
+        Log.Warning(
+            "{Flow}: token tenant {TokenTenant}/{TokenCode} does not match host {HostTenant} (user {UserId})",
+            flow, tokenTenantId, tenant.Code, hostTenant, userId);
+        return false;
     }
 
     private sealed record TenantSwitchTokenPayload(int UserId, int TenantId, long ExpiresAt, bool RememberMe);
@@ -824,14 +832,8 @@ public class AccountService(
 
         // This Hub must serve the tenant the token was issued for, so a token can't be replayed
         // at another tenant's Hub.
-        var hostTenant = ExtractTenantFromHost(httpContext.Request.Host.Host);
-        if (hostTenant == null ||
-            !string.Equals(hostTenant, masterUser.CurrentTenant.Code, StringComparison.OrdinalIgnoreCase) ||
-            masterUser.CurrentTenant.TenantId != payload.TenantId)
+        if (!TokenTenantMatchesHost(httpContext, masterUser, payload.TenantId, payload.UserId, "AcceptCourierAppToken"))
         {
-            Log.Warning(
-                "AcceptCourierAppToken: token tenant {TokenTenant}/{TokenCode} does not match host {HostTenant} (user {UserId})",
-                payload.TenantId, masterUser.CurrentTenant.Code, hostTenant, payload.UserId);
             return false;
         }
 

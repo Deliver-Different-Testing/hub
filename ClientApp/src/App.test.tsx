@@ -209,6 +209,12 @@ describe('AppShell org switcher', () => {
     return screen.findByRole('listbox', { name: 'Organisations' });
   };
 
+  const pickAcme = async () => {
+    const user = userEvent.setup();
+    renderApp('/');
+    await user.click(within(await openSwitcher(user)).getByRole('option', { name: /Acme Delivery/ }));
+  };
+
   it('shows the current organisation on the trigger and lists every tenant alphabetically, current one selected', async () => {
     serveAuthed();
     const user = userEvent.setup();
@@ -286,9 +292,7 @@ describe('AppShell org switcher', () => {
         return HttpResponse.json({ redirectUrl: 'https://acme.example.com/Account/AcceptTenantSwitchToken?t=abc' });
       }),
     );
-    const user = userEvent.setup();
-    renderApp('/');
-    await user.click(within(await openSwitcher(user)).getByRole('option', { name: /Acme Delivery/ }));
+    await pickAcme();
 
     await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('https://acme.example.com/Account/AcceptTenantSwitchToken?t=abc'));
     expect(bodies).toEqual([{ tenantId: 2 }]);
@@ -299,9 +303,7 @@ describe('AppShell org switcher', () => {
   it('reloads in place when no redirectUrl is returned', async () => {
     serveAuthed();
     server.use(antiforgeryHandler(), http.put('/api/me/current-tenant', () => HttpResponse.json({ redirectUrl: null })));
-    const user = userEvent.setup();
-    renderApp('/');
-    await user.click(within(await openSwitcher(user)).getByRole('option', { name: /Acme Delivery/ }));
+    await pickAcme();
     await waitFor(() => expect(reloadPage).toHaveBeenCalled());
     expect(navigateTo).not.toHaveBeenCalled();
   });
@@ -330,9 +332,7 @@ describe('AppShell org switcher', () => {
       http.put('/api/me/current-tenant', () =>
         HttpResponse.json({ error: "Your account isn't set up in that organisation yet." }, { status: 400 })),
     );
-    const user = userEvent.setup();
-    renderApp('/');
-    await user.click(within(await openSwitcher(user)).getByRole('option', { name: /Acme Delivery/ }));
+    await pickAcme();
 
     expect(await screen.findByText("Your account isn't set up in that organisation yet.")).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Urgent, switch organisation' })).toBeEnabled();
@@ -342,9 +342,7 @@ describe('AppShell org switcher', () => {
   it('falls back to a default message when the failure carries none', async () => {
     serveAuthed();
     server.use(antiforgeryHandler(), http.put('/api/me/current-tenant', () => new HttpResponse(null, { status: 500 })));
-    const user = userEvent.setup();
-    renderApp('/');
-    await user.click(within(await openSwitcher(user)).getByRole('option', { name: /Acme Delivery/ }));
+    await pickAcme();
     expect(await screen.findByText("Couldn't switch organisation. Try again.")).toBeInTheDocument();
   });
 
@@ -439,11 +437,16 @@ describe('AppShell app bar', () => {
 });
 
 describe('AppShell profile menu', () => {
-  it('shows the display name, the email, Settings and Log out', async () => {
-    serveAuthed();
+  const openAccountMenu = async () => {
     const user = userEvent.setup();
     renderApp('/');
     await user.click(await screen.findByRole('button', { name: 'Jane Doe, account menu' }));
+    return user;
+  };
+
+  it('shows the display name, the email, Settings and Log out', async () => {
+    serveAuthed();
+    const user = await openAccountMenu();
 
     expect(screen.getByRole('button', { name: 'Jane Doe, account menu' })).toHaveTextContent('Jane Doe');
     expect(await screen.findByText('jane.doe@example.com')).toBeInTheDocument();
@@ -460,9 +463,7 @@ describe('AppShell profile menu', () => {
 
   it('heads the dropdown with name and email, and sets Log out apart at the end', async () => {
     serveAuthed();
-    const user = userEvent.setup();
-    renderApp('/');
-    await user.click(await screen.findByRole('button', { name: 'Jane Doe, account menu' }));
+    const user = await openAccountMenu();
     const menu = await screen.findByRole('menu');
 
     expect(within(menu).getByText('Jane Doe')).toBeInTheDocument();
@@ -474,9 +475,7 @@ describe('AppShell profile menu', () => {
 
   it('hides Settings from staff who cannot see it, leaving only Log out', async () => {
     serveAuthed({ ...ME_NZ, canSeeSettings: false, canGenerateApiKey: false });
-    const user = userEvent.setup();
-    renderApp('/');
-    await user.click(await screen.findByRole('button', { name: 'Jane Doe, account menu' }));
+    const user = await openAccountMenu();
     const menu = await screen.findByRole('menu');
 
     expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Log out']);
@@ -492,9 +491,7 @@ describe('AppShell profile menu', () => {
   it('logs out through the API and follows the returned redirect', async () => {
     serveAuthed();
     server.use(antiforgeryHandler(), http.post('/api/auth/logout', () => HttpResponse.json({ redirectUrl: '/Account/Login' })));
-    const user = userEvent.setup();
-    renderApp('/');
-    await user.click(await screen.findByRole('button', { name: 'Jane Doe, account menu' }));
+    const user = await openAccountMenu();
     await user.click(await screen.findByRole('menuitem', { name: 'Log out' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('/Account/Login'));
   });

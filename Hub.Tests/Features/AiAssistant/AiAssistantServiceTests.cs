@@ -128,6 +128,35 @@ public class AiAssistantServiceTests
     private static bool HasTool(JsonElement body, string name) =>
         body.TryGetProperty("tools", out var tools) && tools.EnumerateArray().Any(t => t.GetProperty("name").GetString() == name);
 
+    private static void AssertLeadsWithStatus(List<AiAssistantStreamEvent> events, string status)
+    {
+        Assert.Equal(["status", "text_delta", "done"], events.Select(e => e.Type).ToArray());
+        Assert.Equal(status, events[0].Text);
+    }
+
+    private async Task<JsonElement> SendWithKbToolsAsync()
+    {
+        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options));
+        _tools.Add(new GetArticleTool(_knowledge, _sources, _options));
+        Queue(TextTurn("ok"));
+
+        await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
+
+        return Body(Assert.Single(_anthropic.Bodies));
+    }
+
+    private async Task<AiAssistantStreamEvent> ClaudeFailureEvent(int claudeStatus)
+    {
+        _anthropic.Queue(new HttpResponseMessage((HttpStatusCode)claudeStatus)
+        {
+            Content = new StringContent("""{"type":"error","error":{"type":"x","message":"y"}}""", Encoding.UTF8, "application/json")
+        });
+
+        var events = await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
+
+        return Assert.Single(events, e => e.Type == "error");
+    }
+
     // ---- streaming ----------------------------------------------------------------------------
 
     [Fact]
@@ -150,8 +179,7 @@ public class AiAssistantServiceTests
 
         var events = await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
 
-        Assert.Equal(["status", "text_delta", "done"], events.Select(e => e.Type).ToArray());
-        Assert.Equal("searching_kb", events[0].Text);
+        AssertLeadsWithStatus(events, "searching_kb");
     }
 
     [Fact]
@@ -171,8 +199,7 @@ public class AiAssistantServiceTests
 
         var events = await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
 
-        Assert.Equal(["status", "text_delta", "done"], events.Select(e => e.Type).ToArray());
-        Assert.Equal("thinking", events[0].Text);
+        AssertLeadsWithStatus(events, "thinking");
     }
 
     [Fact]
@@ -271,13 +298,9 @@ public class AiAssistantServiceTests
     public async Task WhenKnowledgeIsNotConfigured_NoGrounding_NoKbTools_NoKbPrompt()
     {
         _knowledge.IsConfigured.Returns(false);
-        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options));
-        _tools.Add(new GetArticleTool(_knowledge, _sources, _options));
-        Queue(TextTurn("ok"));
 
-        await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
+        var body = await SendWithKbToolsAsync();
 
-        var body = Body(Assert.Single(_anthropic.Bodies));
         await _knowledge.DidNotReceiveWithAnyArgs().SearchAsync(null!, 0, TimeSpan.Zero, TestContext.Current.CancellationToken);
         Assert.False(HasTool(body, "search_knowledge_base"));
         Assert.False(HasTool(body, "get_article"));
@@ -289,13 +312,9 @@ public class AiAssistantServiceTests
     public async Task WhenKnowledgeIsConfigured_BothKbToolsAndTheKbPromptAreSent()
     {
         KnowledgeOn();
-        _tools.Add(new SearchKnowledgeBaseTool(_knowledge, _sources, _options));
-        _tools.Add(new GetArticleTool(_knowledge, _sources, _options));
-        Queue(TextTurn("ok"));
 
-        await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
+        var body = await SendWithKbToolsAsync();
 
-        var body = Body(Assert.Single(_anthropic.Bodies));
         Assert.True(HasTool(body, "search_knowledge_base"));
         Assert.True(HasTool(body, "get_article"));
         Assert.Contains("<knowledge-base-use>", SystemText(body));
@@ -528,14 +547,8 @@ public class AiAssistantServiceTests
     [InlineData(500, 502)]
     public async Task ClaudeFailure_IsAnErrorEventWithTheMappedStatus(int claudeStatus, int expected)
     {
-        _anthropic.Queue(new HttpResponseMessage((HttpStatusCode)claudeStatus)
-        {
-            Content = new StringContent("""{"type":"error","error":{"type":"x","message":"y"}}""", Encoding.UTF8, "application/json")
-        });
+        var error = await ClaudeFailureEvent(claudeStatus);
 
-        var events = await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
-
-        var error = Assert.Single(events, e => e.Type == "error");
         Assert.Equal(expected, error.HttpStatus);
     }
 
@@ -545,14 +558,8 @@ public class AiAssistantServiceTests
     [InlineData(404, "Auto-mate isn't set up correctly. Contact support.")]
     public async Task ARejectedTokenSaysNotConnected_AMissingModelSaysSetUp(int claudeStatus, string expected)
     {
-        _anthropic.Queue(new HttpResponseMessage((HttpStatusCode)claudeStatus)
-        {
-            Content = new StringContent("""{"type":"error","error":{"type":"x","message":"y"}}""", Encoding.UTF8, "application/json")
-        });
+        var error = await ClaudeFailureEvent(claudeStatus);
 
-        var events = await Collect(CreateSut().ChatStreamAsync(Request(), CancellationToken.None));
-
-        var error = Assert.Single(events, e => e.Type == "error");
         Assert.Equal(expected, error.Error);
         Assert.Equal(503, error.HttpStatus);
     }
