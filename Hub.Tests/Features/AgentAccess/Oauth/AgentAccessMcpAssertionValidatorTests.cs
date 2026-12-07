@@ -1,5 +1,4 @@
 using Hub.Features.AgentAccess.Oauth;
-using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Hub.Tests.Features.AgentAccess.Oauth;

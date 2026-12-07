@@ -2,7 +2,6 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Text.Json;
 using Hub.Features.ApiKeys;
 using Hub.Interfaces;
-using Hub.Models;
 using Hub.Shared;
 using Hub.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
@@ -28,6 +27,17 @@ public class ApiKeyIssuerTests
         var repo = Substitute.For<IDespatchRepository>();
         repo.FetchSubAccountsAsync(Arg.Any<int>()).Returns("5,6");
         return (new ApiKeyIssuer(ctx, repo), ctx);
+    }
+
+    private static (ApiKeyIssuer Issuer, DynamicDespatchDbContext Ctx, FailFirstSaves Failures) CreateWithArmedFailures(int count)
+    {
+        var failures = new FailFirstSaves(count);
+        var ctx = TestDespatchContextFactory.CreateWithSeedData(interceptor: failures);
+        var repo = Substitute.For<IDespatchRepository>();
+        repo.FetchSubAccountsAsync(Arg.Any<int>()).Returns("5,6");
+        var issuer = new ApiKeyIssuer(ctx, repo);
+        failures.Armed = true;
+        return (issuer, ctx, failures);
     }
 
     private static async Task WithKeysAsync(Func<Task> body)
@@ -120,12 +130,7 @@ public class ApiKeyIssuerTests
     [Fact]
     public Task A_deadlock_victim_is_rerun_and_leaves_exactly_one_live_key() => WithKeysAsync(async () =>
     {
-        var failures = new FailFirstSaves(1);
-        var ctx = TestDespatchContextFactory.CreateWithSeedData(interceptor: failures);
-        var repo = Substitute.For<IDespatchRepository>();
-        repo.FetchSubAccountsAsync(Arg.Any<int>()).Returns("5,6");
-        var issuer = new ApiKeyIssuer(ctx, repo);
-        failures.Armed = true;
+        var (issuer, ctx, failures) = CreateWithArmedFailures(1);
 
         var issued = await issuer.IssueAsync(Subject(), "George H", "Configurator", Ct);
 
@@ -137,12 +142,7 @@ public class ApiKeyIssuerTests
     [Fact]
     public Task A_deadlock_that_keeps_happening_is_not_swallowed() => WithKeysAsync(async () =>
     {
-        var failures = new FailFirstSaves(10);
-        var ctx = TestDespatchContextFactory.CreateWithSeedData(interceptor: failures);
-        var repo = Substitute.For<IDespatchRepository>();
-        repo.FetchSubAccountsAsync(Arg.Any<int>()).Returns("5,6");
-        var issuer = new ApiKeyIssuer(ctx, repo);
-        failures.Armed = true;
+        var (issuer, _, _) = CreateWithArmedFailures(10);
 
         await Assert.ThrowsAsync<Microsoft.Data.SqlClient.SqlException>(() => issuer.IssueAsync(Subject(), "a", "Hub", Ct));
     });

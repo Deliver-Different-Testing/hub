@@ -56,7 +56,7 @@ public sealed class TileAccessResolver(DynamicDespatchDbContext context) : ITile
                 .ToList();
         }
 
-        var roleIds = await ResolveRoleIdsAsync(contactId);
+        var roleIds = contactId <= 0 ? [] : await context.LoadRoleIdsAsync(contactId);
         var grants = await ResolveGrantedTilesAsync(roleIds, clientId);
 
         // FAIL OPEN WHEN GATE 2 IS UNCONFIGURED.
@@ -105,48 +105,6 @@ public sealed class TileAccessResolver(DynamicDespatchDbContext context) : ITile
                     : new TileAccess(k, false, TileAccessReason.RoleLacksTile);
             })
             .ToList();
-    }
-
-    // Stacked roles first (tblContactContactRole), falling back to the contact's
-    // single primary ContactRoleId. Mirrors the configurator's
-    // RolePermissionResolver so the two apps agree on who holds what; if they
-    // ever disagree, the configurator is the reference implementation.
-    private async Task<List<int>> ResolveRoleIdsAsync(int contactId)
-    {
-        if (contactId <= 0)
-        {
-            return [];
-        }
-
-        var stacked = await context.TblContactContactRoles
-            .AsNoTracking()
-            .Where(j => j.ClientContactId == contactId)
-            .Join(context.TblContactRoles.AsNoTracking().Where(r => r.IsActive),
-                  j => j.ContactRoleId, r => r.ContactRoleId, (j, r) => r.ContactRoleId)
-            .Distinct()
-            .ToListAsync();
-
-        if (stacked.Count > 0)
-        {
-            return stacked;
-        }
-
-        var single = await context.TucClientContacts
-            .AsNoTracking()
-            .Where(c => c.UcctId == contactId)
-            .Select(c => c.ContactRoleId)
-            .FirstOrDefaultAsync();
-
-        if (single is not { } roleId || roleId <= 0)
-        {
-            return [];
-        }
-
-        var active = await context.TblContactRoles
-            .AsNoTracking()
-            .AnyAsync(r => r.ContactRoleId == roleId && r.IsActive);
-
-        return active ? [roleId] : [];
     }
 
     // Union across the contact's roles, with per-client overrides beating global

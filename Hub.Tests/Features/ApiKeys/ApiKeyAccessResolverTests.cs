@@ -1,6 +1,4 @@
-using System.Security.Claims;
 using Hub.Features.ApiKeys;
-using Hub.Interfaces;
 using Hub.Models;
 using Hub.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
@@ -193,23 +191,7 @@ public class ApiKeyAccessResolverTests
 
     private static void Seed(DynamicDespatchDbContext ctx, int[] roles, int[]? inactive = null, int? legacyRole = null)
     {
-        foreach (var roleId in new[] { AdminRole, OpsRole })
-        {
-            ctx.TblContactRoles.Add(new TblContactRole { ContactRoleId = roleId, IsActive = !(inactive ?? []).Contains(roleId) });
-        }
-
-        foreach (var roleId in roles)
-        {
-            ctx.TblContactContactRoles.Add(new TblContactContactRole { ClientContactId = ContactId, ContactRoleId = roleId });
-        }
-
-        ctx.TucClientContacts.Add(new TucClientContact
-        {
-            UcctId = ContactId,
-            UcctClientId = ClientId,
-            ContactRoleId = legacyRole,
-            CreatedBy = Stub, LastModifiedBy = Stub
-        });
+        DespatchTestContext.AddContactWithRoles(ctx, ContactId, ClientId, [AdminRole, OpsRole], roles, inactive, legacyRole);
     }
 
     private static int nextRowId;
@@ -229,14 +211,6 @@ public class ApiKeyAccessResolverTests
 
     private const string Stub = "test";
 
-    private static DynamicDespatchDbContext NewContext(string name)
-    {
-        var options = new DbContextOptionsBuilder<DespatchContext>()
-            .UseInMemoryDatabase(nameof(ApiKeyAccessResolverTests) + name)
-            .ConfigureWarnings(w => w.Ignore(
-                Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
-
-        return new DynamicDespatchDbContext(options, Substitute.For<IConnectionStringManager>());
-    }
+    private static DynamicDespatchDbContext NewContext(string name) =>
+        DespatchTestContext.NewDynamicContext(nameof(ApiKeyAccessResolverTests) + name);
 }

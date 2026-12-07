@@ -33,6 +33,12 @@ public class TenantLogoServiceTests : IDisposable
 
     private Hub.Services.TenantLogoService CreateService() => new(_mockS3, _cache);
 
+    private Hub.Services.TenantLogoService CreateServiceWithNoLogoInS3()
+    {
+        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None).ThrowsAsync(new AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
+        return CreateService();
+    }
+
     [Fact]
     public async Task GetLogoUrlAsync_Cached_ReturnsCachedValue()
     {
@@ -62,8 +68,7 @@ public class TenantLogoServiceTests : IDisposable
     [Fact]
     public async Task GetLogoUrlAsync_S3NotFound_ReturnsFallback()
     {
-        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None).ThrowsAsync(new AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
-        var service = CreateService();
+        var service = CreateServiceWithNoLogoInS3();
 
         var result = await service.GetLogoUrlAsync();
 
@@ -124,8 +129,7 @@ public class TenantLogoServiceTests : IDisposable
     [Fact]
     public async Task LogoExistsAsync_NotFound_ReturnsFalse()
     {
-        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None).ThrowsAsync(new AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
-        var service = CreateService();
+        var service = CreateServiceWithNoLogoInS3();
 
         var result = await service.LogoExistsAsync();
 
