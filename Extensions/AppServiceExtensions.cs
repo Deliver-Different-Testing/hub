@@ -19,6 +19,8 @@ public static class AppServiceExtensions
         services.AddScoped<ITenantBrandingConfigService, TenantBrandingConfigService>();
         services.AddScoped<ITenantAppearanceService, TenantAppearanceService>();
         services.AddScoped<ITenantAppearanceSource, SqlTenantAppearanceSource>();
+        services.AddScoped<ITenantCompanySettingsService, TenantCompanySettingsService>();
+        services.AddScoped<ITenantCompanySettingsSource, SqlTenantCompanySettingsSource>();
         services.AddScoped<IPartnerDirectoryService, PartnerDirectoryService>();
         services.AddScoped<IFuelSurchargeRepository, FuelSurchargeRepository>();
         services.AddScoped<IFeatureResolver, FeatureResolver>();
