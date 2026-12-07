@@ -7,45 +7,11 @@ using Serilog;
 
 namespace Hub.Features.Outbox;
 
-public enum OutboxRegenerationStatus
-{
-    /// <summary>The message was rebuilt with a fresh reset key.</summary>
-    Rebuilt,
-    /// <summary>No claimed Regenerate row with that id in this tenant (wrong id, not being sent right now, or another tenant).</summary>
-    NotFound,
-    /// <summary>The row exists but cannot be rebuilt (contact gone, no login, no link). The worker fails it at once.</summary>
-    Gone,
-    /// <summary>This Hub cannot tell which tenant it serves, or cannot reach its database. The worker retries.</summary>
-    Unavailable,
-}
-
-public sealed record OutboxRegenerationResult(
-    OutboxRegenerationStatus Status, string? Subject = null, string? Body = null, bool IsHtml = false, string? Reason = null)
-{
-    public static OutboxRegenerationResult NotFound { get; } = new(OutboxRegenerationStatus.NotFound);
-    public static OutboxRegenerationResult Gone(string reason) => new(OutboxRegenerationStatus.Gone, Reason: reason);
-    public static OutboxRegenerationResult Unavailable(string reason) => new(OutboxRegenerationStatus.Unavailable, Reason: reason);
-}
-
 /// <summary>The Outbox row as dbo.OutboxMessage_GetForRegeneration returns it.</summary>
 public sealed record OutboxRegenerationRow(long Id, string MessageType, string? RegenerationRef, int? ContactId,
     string? Subject, string? Body, bool IsHtml);
 
 public sealed record OutboxContact(string? UserName, bool Active);
-
-/// <summary>Tenant-DB reads for regeneration. Raw SqlClient: one proc and one projection.</summary>
-public interface IOutboxRegenerationSource
-{
-    /// <summary>The row, only while the smppservice release worker has it claimed (Status 3) and it is in Regenerate mode.</summary>
-    Task<OutboxRegenerationRow?> GetClaimedRowAsync(string tenantConnectionString, long id, CancellationToken ct);
-
-    Task<OutboxContact?> GetContactAsync(string tenantConnectionString, int contactId, CancellationToken ct);
-}
-
-public interface IOutboxResetRegenerator
-{
-    Task<OutboxRegenerationResult> RegenerateAsync(long outboxId, CancellationToken ct);
-}
 
 /// <summary>
 /// Rebuilds a held password reset or Hub invite for the smppservice release worker (pre-live outbound gating,
@@ -63,7 +29,7 @@ public sealed partial class OutboxResetRegenerator(
     Func<string?>? tenantUrl = null,
     Func<string?>? sqlCredentials = null) : IOutboxResetRegenerator
 {
-    public static readonly IReadOnlySet<string> MessageTypes =
+    private static readonly IReadOnlySet<string> MessageTypes =
         new HashSet<string>(["PasswordReset", "HubInvite"], StringComparer.OrdinalIgnoreCase);
 
     public async Task<OutboxRegenerationResult> RegenerateAsync(long outboxId, CancellationToken ct)
@@ -140,11 +106,9 @@ public sealed class SqlOutboxRegenerationSource : IOutboxRegenerationSource
     public async Task<OutboxRegenerationRow?> GetClaimedRowAsync(string tenantConnectionString, long id, CancellationToken ct)
     {
         await using var conn = new SqlConnection(tenantConnectionString);
-        await using var cmd = new SqlCommand("dbo.OutboxMessage_GetForRegeneration", conn)
-        {
-            CommandType = CommandType.StoredProcedure,
-            CommandTimeout = 15,
-        };
+        await using var cmd = new SqlCommand("dbo.OutboxMessage_GetForRegeneration", conn);
+        cmd.CommandType = CommandType.StoredProcedure;
+        cmd.CommandTimeout = 15;
         cmd.Parameters.Add("@Id", SqlDbType.BigInt).Value = id;
         await conn.OpenAsync(ct);
         await using var r = await cmd.ExecuteReaderAsync(CommandBehavior.SingleRow, ct);
@@ -164,7 +128,8 @@ public sealed class SqlOutboxRegenerationSource : IOutboxRegenerationSource
     {
         await using var conn = new SqlConnection(tenantConnectionString);
         await using var cmd = new SqlCommand(
-            "SELECT UserName, Active FROM dbo.tucClientContact WHERE ucctID = @Id", conn) { CommandTimeout = 15 };
+            "SELECT UserName, Active FROM dbo.tucClientContact WHERE ucctID = @Id", conn);
+        cmd.CommandTimeout = 15;
         cmd.Parameters.Add("@Id", SqlDbType.Int).Value = contactId;
         await conn.OpenAsync(ct);
         await using var r = await cmd.ExecuteReaderAsync(CommandBehavior.SingleRow, ct);
