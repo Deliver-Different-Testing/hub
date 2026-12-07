@@ -47,6 +47,9 @@ export const homeData = (tiles = [tile(1), tile(2)]): HomeData => ({
 export const fuelRow = (id: number, over: Partial<FuelSurchargeRow> = {}): FuelSurchargeRow => ({
   fuelSurchargeId: id,
   clientId: null,
+  groupId: null,
+  vehicleSizeId: null,
+  vehicleName: null,
   clientName: null,
   rate: 0.1234,
   pumpPrice: 2.5,
@@ -60,5 +63,5 @@ export const fuelRow = (id: number, over: Partial<FuelSurchargeRow> = {}): FuelS
 
 export const fuelData = (over: Partial<FuelSurchargeData> = {}): FuelSurchargeData => {
   const current = fuelRow(1, { isCurrent: true });
-  return { hasData: true, today: '2026-10-27T09:00:00', pumpPrice: 2.5, currentStandard: current, history: [current], ...over };
+  return { hasData: true, today: '2026-10-27T09:00:00', pumpPrice: 2.5, currentStandard: current, currentRates: [], history: [current], ...over };
 };

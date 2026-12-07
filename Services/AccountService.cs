@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Hub.Features.ApiKeys;
 using Hub.Interfaces;
 using Hub.Shared;
 using Hub.ViewModels;
@@ -19,6 +20,7 @@ public class AccountService(
     IDespatchRepository despatchRepository,
     IAuthenticationRepository authenticationRepository,
     HttpClient httpClient,
+    IApiKeyIssuer apiKeyIssuer,
     BranchClaimRefresher? branchClaimRefresher = null) : IAccountService
 {
     private const string HomeUrl = "/";
@@ -979,53 +981,9 @@ public class AccountService(
                                        || s.Equals("dev", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string EncryptClaims(string claims, string key)
-    {
-        using var aesAlg = Aes.Create();
-        var keyBytes = Convert.FromBase64String(key);
-        aesAlg.Key = keyBytes;
-        // Generate a cryptographically secure random IV
-        aesAlg.GenerateIV();
-        var iv = aesAlg.IV;
+    private static string EncryptClaims(string claims, string key) => ClaimsCipher.Encrypt(claims, key);
 
-        using var encryptor = aesAlg.CreateEncryptor(aesAlg.Key, aesAlg.IV);
-        using var msEncrypt = new MemoryStream();
-        // Write the IV to the beginning of the stream
-        msEncrypt.Write(iv, 0, iv.Length);
-        using (var csEncrypt = new CryptoStream(msEncrypt, encryptor, CryptoStreamMode.Write))
-        using (var swEncrypt = new StreamWriter(csEncrypt))
-            swEncrypt.Write(claims);
-
-        return Convert.ToBase64String(msEncrypt.ToArray());
-    }
-
-    private static string DecryptClaims(string encryptedClaims, string key)
-    {
-        var fullCipherText = Convert.FromBase64String(encryptedClaims);
-        using var aesAlg = Aes.Create();
-        var keyBytes = Convert.FromBase64String(key);
-        aesAlg.Key = keyBytes;
-
-        // The IV was written at the beginning of the ciphertext during encryption.
-        var ivLength = aesAlg.BlockSize / 8;
-        if (fullCipherText.Length < ivLength)
-        {
-            throw new ArgumentException("Encrypted payload too short to contain an IV.", nameof(encryptedClaims));
-        }
-
-        var iv = new byte[ivLength];
-        Array.Copy(fullCipherText, 0, iv, 0, ivLength);
-        aesAlg.IV = iv;
-
-        var cipherTextWithoutIv = new byte[fullCipherText.Length - ivLength];
-        Array.Copy(fullCipherText, ivLength, cipherTextWithoutIv, 0, cipherTextWithoutIv.Length);
-
-        using var decryptor = aesAlg.CreateDecryptor(aesAlg.Key, aesAlg.IV);
-        using var msDecrypt = new MemoryStream(cipherTextWithoutIv);
-        using var csDecrypt = new CryptoStream(msDecrypt, decryptor, CryptoStreamMode.Read);
-        using var srDecrypt = new StreamReader(csDecrypt);
-        return srDecrypt.ReadToEnd();
-    }
+    private static string DecryptClaims(string encryptedClaims, string key) => ClaimsCipher.Decrypt(encryptedClaims, key);
 
     public async Task<GenerateApiKeyResult> GenerateApiKeyAsync(ClaimsPrincipal principal)
     {
@@ -1049,15 +1007,15 @@ public class AccountService(
 
             // This is a standalone request: the scoped ConnectionStringManager is
             // empty (it's only populated inside the login/tenant-switch actions).
-            // FetchSubAccountsAsync hits the tenant Despatch DB, so rehydrate the
+            // The issuer writes tblApiKey and reads sub-accounts in the tenant Despatch DB, so rehydrate the
             // connection from the Connection claim first, like the auth paths do.
             SetTenantConnectionString(connection);
 
-            var subAccounts = await despatchRepository.FetchSubAccountsAsync(int.Parse(clientId));
-
-            var token = CreateApiToken(email, int.Parse(clientId), int.Parse(contactId), subAccounts,
-                int.Parse(tenantId), connection, timeZone, tenantCode);
-            var respToken = new JwtSecurityTokenHandler().WriteToken(token);
+            var issued = await apiKeyIssuer.IssueAsync(
+                new ApiKeySubject(email, int.Parse(clientId), int.Parse(contactId), int.Parse(tenantId), connection,
+                    timeZone, tenantCode),
+                "self (Hub)", "Hub");
+            var respToken = issued.Token;
             var viewModel = new TenantUserSettingViewModel
             {
                 Name = "APIKey",
@@ -1074,41 +1032,6 @@ public class AccountService(
             Log.Error(ex, "Failed to generate API Key: {ExMessage}", ex.Message);
             return new GenerateApiKeyResult(null);
         }
-    }
-
-    private static JwtSecurityToken CreateApiToken(string name, int clientId, int contactId, string subAccounts,
-        int tenantId,
-        string connection, string tenantTimeZone, string tenantCode)
-    {
-        var symmetricSecurityKey =
-            new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("JWTSecretKey") ?? string.Empty));
-
-        var sensitiveClaims = JsonSerializer.Serialize(new
-        {
-            ClientId = clientId.ToString(),
-            SubAccounts = subAccounts,
-            ContactId = contactId.ToString(),
-            TenantId = tenantId.ToString(),
-            Connection = connection,
-            TimeZone = tenantTimeZone,
-            TenantCode = tenantCode
-        });
-        var encryptedClaims = EncryptClaims(sensitiveClaims,
-            Environment.GetEnvironmentVariable("ClaimsKey") ?? string.Empty);
-        var claims = new[]
-        {
-            new Claim(ClaimTypes.Name, name),
-            new Claim("SC", encryptedClaims)
-        };
-
-        return new JwtSecurityToken(
-            issuer: Environment.GetEnvironmentVariable("Issuer"),
-            audience: Environment.GetEnvironmentVariable("Audience"),
-            claims: claims,
-            expires: DateTime.UtcNow.AddDays(7), // expires in 7 days by default, but we don't validate the expiry date
-            signingCredentials: new SigningCredentials(symmetricSecurityKey, SecurityAlgorithms.HmacSha256)
-        );
     }
 
     public async Task<IReadOnlyList<TenantUserSettingViewModel>> GetSettingsAsync(ClaimsPrincipal user)
@@ -1130,6 +1053,37 @@ public class AccountService(
             return data;
         }
 
-        return await authenticationRepository.GetUserSettingsAsync(masterUser.CurrentTenant.TenantId, masterUser.UserId);
+        var settings = await authenticationRepository.GetUserSettingsAsync(masterUser.CurrentTenant.TenantId, masterUser.UserId);
+        return await WithoutRevokedApiKeyAsync(settings, user);
+    }
+
+    // A key revoked from Configurator must not keep showing on Hub Settings (spec JACOB-CUSTOMER-API-KEY-2026-12-03
+    // s4.4). The saved setting still holds the dead key, so look its jti up in tblApiKey. Display only: api is what
+    // rejects the key, so if the lookup fails the setting is left as it was.
+    private async Task<IReadOnlyList<TenantUserSettingViewModel>> WithoutRevokedApiKeyAsync(
+        IReadOnlyList<TenantUserSettingViewModel> settings, ClaimsPrincipal user)
+    {
+        var apiKey = settings.FirstOrDefault(s => s.Name == "APIKey");
+        if (apiKey?.Value is not { Length: > 0 } token) return settings;
+
+        try
+        {
+            var handler = new JwtSecurityTokenHandler();
+            if (!handler.CanReadToken(token)) return settings;
+            var jti = handler.ReadJwtToken(token).Id;
+            if (!Guid.TryParse(jti, out var apiKeyId)) return settings;
+
+            var connection = user.FindFirst("Connection")?.Value;
+            if (!string.IsNullOrEmpty(connection)) SetTenantConnectionString(connection);
+
+            return await despatchRepository.IsApiKeyRevokedAsync(apiKeyId)
+                ? settings.Where(s => s.Name != "APIKey").ToList()
+                : settings;
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Could not check whether the saved API key was revoked");
+            return settings;
+        }
     }
 }

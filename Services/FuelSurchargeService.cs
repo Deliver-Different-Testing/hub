@@ -49,25 +49,61 @@ public class FuelSurchargeService(
             return new FuelSurchargeCardViewModel { Today = now };
         }
 
-        // "Current" per scope = most-recently-started active record whose Start has passed.
+        // "Current" = most-recently-started active record whose Start has passed.
         // We intentionally ignore End so a stale End date doesn't blank the stat cards —
         // a rate continues to apply until a newer record supersedes it.
-        var currentStandard = rows
-            .Where(r => r.ClientId == null && r.Active && r.Start <= now)
-            .MaxBy(r => r.Start);
-        var currentClientSpecific = rows
-            .Where(r => r is { ClientId: not null, Active: true } && r.Start <= now)
-            .MaxBy(r => r.Start);
+        FuelSurchargeRow? Latest(IEnumerable<FuelSurchargeRow> candidates) =>
+            candidates.Where(r => r.Active && r.Start <= now).MaxBy(r => r.Start);
 
-        var currentIds = new HashSet<int>();
+        var currentStandard = Latest(rows.Where(r => r.IsStandard && r.VehicleSizeId == null));
+
+        // Same tier order as UTL_fncMFV_FAF_Rates: client, then group, then the tenant default;
+        // within a tier a vehicle-specific row beats a row with no vehicle.
+        FuelSurchargeRow? Resolve(int? vehicleSizeId)
+        {
+            foreach (var tier in new Func<FuelSurchargeRow, bool>[]
+                     {
+                         r => r.ClientId != null,
+                         r => r.ClientId == null && r.GroupId != null,
+                         r => r.IsStandard
+                     })
+            {
+                var inTier = rows.Where(tier).ToList();
+                var hit = (vehicleSizeId != null ? Latest(inTier.Where(r => r.VehicleSizeId == vehicleSizeId)) : null)
+                          ?? Latest(inTier.Where(r => r.VehicleSizeId == null));
+                if (hit != null)
+                {
+                    return hit;
+                }
+            }
+
+            return null;
+        }
+
+        var sizes = rows
+            .Where(r => r.VehicleSizeId != null)
+            .GroupBy(r => r.VehicleSizeId!.Value)
+            .Select(g => (Id: (int?)g.Key, Name: g.Select(r => r.VehicleName).FirstOrDefault(n => n != null)))
+            .OrderBy(x => x.Name)
+            .ToList();
+        sizes.Add((null, null));
+
+        var currentRates = new List<FuelSurchargeCurrentRate>();
+        foreach (var (id, name) in sizes)
+        {
+            var row = Resolve(id);
+            if (row == null)
+            {
+                continue;
+            }
+
+            currentRates.Add(new FuelSurchargeCurrentRate { VehicleSizeId = id, VehicleName = name, Row = row with { IsCurrent = true } });
+        }
+
+        var currentIds = currentRates.Select(c => c.Row.FuelSurchargeId).ToHashSet();
         if (currentStandard != null)
         {
             currentIds.Add(currentStandard.FuelSurchargeId);
-        }
-
-        if (currentClientSpecific != null)
-        {
-            currentIds.Add(currentClientSpecific.FuelSurchargeId);
         }
 
         var historyRows = rows
@@ -77,15 +113,16 @@ public class FuelSurchargeService(
             .ToList();
 
         currentStandard = currentStandard is null ? null : currentStandard with { IsCurrent = true };
-        currentClientSpecific = currentClientSpecific is null ? null : currentClientSpecific with { IsCurrent = true };
 
-        var pumpPrice = currentClientSpecific?.PumpPrice ?? currentStandard?.PumpPrice;
+        // Belongs to the standard readout; the account's own pump price shows in its own rates table.
+        var pumpPrice = currentStandard?.PumpPrice;
 
         return new FuelSurchargeCardViewModel
         {
             HasData = true,
             Today = now,
             CurrentStandard = currentStandard,
+            CurrentRates = currentRates,
             History = historyRows,
             PumpPrice = pumpPrice
         };
