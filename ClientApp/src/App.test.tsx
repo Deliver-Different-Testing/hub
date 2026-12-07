@@ -446,7 +446,7 @@ describe('AppShell profile menu', () => {
 
   it('shows the display name, the email, Settings and Log out', async () => {
     serveAuthed();
-    const user = await openAccountMenu();
+    await openAccountMenu();
 
     expect(screen.getByRole('button', { name: 'Jane Doe, account menu' })).toHaveTextContent('Jane Doe');
     expect(await screen.findByText('jane.doe@example.com')).toBeInTheDocument();
@@ -463,7 +463,7 @@ describe('AppShell profile menu', () => {
 
   it('heads the dropdown with name and email, and sets Log out apart at the end', async () => {
     serveAuthed();
-    const user = await openAccountMenu();
+    await openAccountMenu();
     const menu = await screen.findByRole('menu');
 
     expect(within(menu).getByText('Jane Doe')).toBeInTheDocument();
@@ -475,7 +475,7 @@ describe('AppShell profile menu', () => {
 
   it('hides Settings from staff who cannot see it, leaving only Log out', async () => {
     serveAuthed({ ...ME_NZ, canSeeSettings: false, canGenerateApiKey: false });
-    const user = await openAccountMenu();
+    await openAccountMenu();
     const menu = await screen.findByRole('menu');
 
     expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Log out']);
