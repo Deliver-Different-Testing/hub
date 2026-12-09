@@ -706,6 +706,69 @@ public class AccountServiceTests : IDisposable
         Assert.Equal("https://booking.example.com", result.RedirectUrl);
     }
 
+    private static async Task<AuthResult> CreditCardWithQueryAsync(string query, string tenantUrl = "https://app_name.example.com")
+    {
+        var h = Create();
+        h.Http.Request.QueryString = new QueryString(query);
+        return await CreditCardAsync(h, "staff@test.com", "TestPassword1!", tenantUrl: tenantUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_ForwardsAttributionParamsToBooking()
+    {
+        var result = await CreditCardWithQueryAsync("?gclid=Cj0KCQ_abc-123&_gl=1*abc*_ga*MTIz&gbraid=gb1&wbraid=wb1");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(
+            "https://booking.example.com/?gclid=Cj0KCQ_abc-123&gbraid=gb1&wbraid=wb1&_gl=1*abc*_ga*MTIz",
+            result.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_NoAttributionParams_RedirectIsUnchanged()
+    {
+        var result = await CreditCardWithQueryAsync("?utm_source=google");
+
+        Assert.Equal("https://booking.example.com", result.RedirectUrl);
+    }
+
+    [Theory]
+    [InlineData("?gclid=bad%20value")]
+    [InlineData("?gclid=%3Cscript%3E")]
+    [InlineData("?gclid=a%23b")]
+    [InlineData("?gclid=abc%0A")]
+    [InlineData("?gclid=")]
+    public async Task CreditCard_DropsAttributionValuesThatFailValidation(string query)
+    {
+        var result = await CreditCardWithQueryAsync(query);
+
+        Assert.Equal("https://booking.example.com", result.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_DropsOverLongAttributionValue()
+    {
+        var result = await CreditCardWithQueryAsync("?gclid=" + new string('a', 513));
+
+        Assert.Equal("https://booking.example.com", result.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_AttributionNeverChangesTheHost()
+    {
+        var result = await CreditCardWithQueryAsync("?gclid=a&redirect=https://evil.example&host=evil.example");
+
+        Assert.Equal("https://booking.example.com/?gclid=a", result.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_NoTenantUrl_DoesNotForwardAttribution()
+    {
+        var result = await CreditCardWithQueryAsync("?gclid=a", tenantUrl: string.Empty);
+
+        Assert.Equal("/", result.RedirectUrl);
+    }
+
     [Fact]
     public async Task CreditCard_LegacyHash_UpgradesPassword()
     {
