@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Hub.Features.ApiKeys;
 using Hub.Interfaces;
 using Hub.Shared;
@@ -127,6 +128,31 @@ public class AccountService(
         return AuthResult.Redirect(AsureBookingRedirect(model.Email, masterUser.CurrentTenant.Code) ?? HomeUrl);
     }
 
+    // Ad-click ids and the GA cross-domain linker value, passed from urgent.co.nz so the booking page's
+    // GTM can attribute the booking. Nothing else from the request is forwarded.
+    private static readonly string[] AttributionParamNames = ["gclid", "gbraid", "wbraid", "_gl"];
+    private static readonly Regex AttributionValue = new(@"^[A-Za-z0-9_.*\-]{1,512}$", RegexOptions.Compiled);
+
+    private static string WithAttributionParams(string bookingUrl, IQueryCollection query)
+    {
+        var forwarded = AttributionParamNames
+            .Select(name => (name, value: query[name].ToString()))
+            .Where(p => AttributionValue.IsMatch(p.value))
+            .Select(p => $"{p.name}={p.value}")
+            .ToList();
+
+        if (forwarded.Count == 0 || !Uri.TryCreate(bookingUrl, UriKind.Absolute, out var uri))
+        {
+            return bookingUrl;
+        }
+
+        // The host comes only from TenantURL; values are limited to URL-safe characters, so no escaping is needed.
+        var builder = new UriBuilder(uri);
+        var existing = builder.Query.TrimStart('?');
+        builder.Query = string.Join('&', existing.Length > 0 ? forwarded.Prepend(existing) : forwarded);
+        return builder.Uri.AbsoluteUri;
+    }
+
     public async Task<AuthResult> CreditCardLoginAsync(HttpContext httpContext)
     {
         var presetEmail = Environment.GetEnvironmentVariable("CreditCardEmail") ?? string.Empty;
@@ -193,7 +219,7 @@ public class AccountService(
             return AuthResult.Redirect(HomeUrl);
         }
 
-        var bookingUrl = tenantUrl.Replace("app_name", "booking");
+        var bookingUrl = WithAttributionParams(tenantUrl.Replace("app_name", "booking"), httpContext.Request.Query);
         Log.Information("Redirecting user {ModelEmail} to booking app with creca param: {BookingUrl}", presetEmail,
             bookingUrl);
         return AuthResult.Redirect(bookingUrl);
