@@ -736,6 +736,7 @@ public class AccountServiceTests : IDisposable
     [InlineData("?gclid=bad%20value")]
     [InlineData("?gclid=%3Cscript%3E")]
     [InlineData("?gclid=a%23b")]
+    [InlineData("?gclid=abc%0A")]
     [InlineData("?gclid=")]
     public async Task CreditCard_DropsAttributionValuesThatFailValidation(string query)
     {

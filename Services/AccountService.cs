@@ -131,7 +131,7 @@ public class AccountService(
     // Ad-click ids and the GA cross-domain linker value, passed from urgent.co.nz so the booking page's
     // GTM can attribute the booking. Nothing else from the request is forwarded.
     private static readonly string[] AttributionParamNames = ["gclid", "gbraid", "wbraid", "_gl"];
-    private static readonly Regex AttributionValue = new(@"^[A-Za-z0-9_.*\-]{1,512}$", RegexOptions.Compiled);
+    private static readonly Regex AttributionValue = new(@"^[A-Za-z0-9_.*\-]{1,512}\z", RegexOptions.Compiled);
 
     private static string WithAttributionParams(string bookingUrl, IQueryCollection query)
     {
