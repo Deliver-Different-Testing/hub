@@ -24,6 +24,31 @@ public static class TestMasterContextFactory
         return context;
     }
 
+    public static void AddPartnerListings(MasterContext context)
+    {
+        context.IntMgrPartnerDirectoryListings.AddRange(
+            new IntMgrPartnerDirectoryListing
+            {
+                TenantId = 1,
+                BaseUrl = "https://tenant1.example.com",
+                Description = "Tenant 1 Partner",
+                Region = "NZ",
+                IsActive = true,
+                CreatedAtUtc = DateTime.UtcNow,
+                UpdatedAtUtc = DateTime.UtcNow
+            },
+            new IntMgrPartnerDirectoryListing
+            {
+                TenantId = 2,
+                BaseUrl = "https://tenant2.example.com",
+                Description = "Tenant 2 Partner",
+                Region = "AU",
+                IsActive = false,
+                CreatedAtUtc = DateTime.UtcNow,
+                UpdatedAtUtc = DateTime.UtcNow
+            });
+    }
+
     private static void SeedData(MasterContext context)
     {
         var tenant = new Tenant
@@ -125,27 +150,7 @@ public static class TestMasterContextFactory
             SettingValue = "Dark"
         });
 
-        context.IntMgrPartnerDirectoryListings.AddRange(
-            new IntMgrPartnerDirectoryListing
-            {
-                TenantId = 1,
-                BaseUrl = "https://tenant1.example.com",
-                Description = "Tenant 1 Partner",
-                Region = "NZ",
-                IsActive = true,
-                CreatedAtUtc = DateTime.UtcNow,
-                UpdatedAtUtc = DateTime.UtcNow
-            },
-            new IntMgrPartnerDirectoryListing
-            {
-                TenantId = 2,
-                BaseUrl = "https://tenant2.example.com",
-                Description = "Tenant 2 Partner",
-                Region = "AU",
-                IsActive = false,
-                CreatedAtUtc = DateTime.UtcNow,
-                UpdatedAtUtc = DateTime.UtcNow
-            });
+        AddPartnerListings(context);
 
         context.TenantBrandings.Add(new TenantBranding
         {

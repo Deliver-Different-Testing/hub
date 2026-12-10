@@ -1,6 +1,5 @@
 using System.Security.Claims;
-using Hub.Interfaces;
-using Hub.Models;
+using Hub.Services;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 
@@ -77,7 +76,7 @@ public sealed class ApiKeyAccessResolver(
                 connectionStringManager.SetConnectionString(connection + credentials);
             }
 
-            var roleIds = await RoleIdsAsync(contactId, cancellationToken);
+            var roleIds = await context.LoadRoleIdsAsync(contactId, cancellationToken);
             if (roleIds.Count == 0) return false;
 
             var rows = await context.RolePermissions.AsNoTracking()
@@ -101,28 +100,5 @@ public sealed class ApiKeyAccessResolver(
                 ManageApiKeys, user.FindFirst("ContactID")?.Value);
             return false;
         }
-    }
-
-    // Stacked roles first, else the contact's single primary role; inactive roles count for nothing. Same rule as
-    // AgentCapabilityResolver.
-    private async Task<List<int>> RoleIdsAsync(int contactId, CancellationToken cancellationToken)
-    {
-        var stacked = await context.TblContactContactRoles.AsNoTracking()
-            .Where(j => j.ClientContactId == contactId)
-            .Join(context.TblContactRoles.AsNoTracking().Where(r => r.IsActive),
-                j => j.ContactRoleId, r => r.ContactRoleId, (j, r) => r.ContactRoleId)
-            .Distinct()
-            .ToListAsync(cancellationToken);
-        if (stacked.Count > 0) return stacked;
-
-        var single = await context.TucClientContacts.AsNoTracking()
-            .Where(c => c.UcctId == contactId)
-            .Select(c => c.ContactRoleId)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (single is not { } roleId || roleId <= 0) return [];
-
-        return await context.TblContactRoles.AsNoTracking().AnyAsync(r => r.ContactRoleId == roleId && r.IsActive, cancellationToken)
-            ? [roleId]
-            : [];
     }
 }

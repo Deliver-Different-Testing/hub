@@ -1,8 +1,8 @@
 using Hub.Interfaces;
 using Hub.Models;
 using Hub.Services;
+using Hub.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
-using NSubstitute;
 
 namespace Hub.Tests.Services;
 
@@ -29,9 +29,7 @@ public class TileAccessResolverTests
         // would take every tile from every user the moment this deploys.
         await using var ctx = NewContext(nameof(Unconfigured_roles_do_not_restrict_anything));
         Seed(ctx, roleIdsForContact: [AdminRole]);
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         Assert.True(Granted(result, Configurator));
         Assert.Equal(TileAccessReason.NotConfigured, Reason(result, Configurator));
@@ -54,9 +52,7 @@ public class TileAccessResolverTests
             ctx.RolePermissions.Add(Grant(DispatcherRole, tile, level: 0));
         }
 
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb, Tracking]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb, Tracking]);
 
         Assert.All(result, d => Assert.False(d.Granted));
         Assert.All(result, d => Assert.Equal(TileAccessReason.RoleLacksTile, d.Reason));
@@ -68,9 +64,7 @@ public class TileAccessResolverTests
         await using var ctx = NewContext(nameof(Configured_role_is_restricted_to_its_granted_tiles));
         Seed(ctx, roleIdsForContact: [DispatcherRole]);
         ctx.RolePermissions.Add(Grant(DispatcherRole, DespatchWeb));
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         Assert.True(Granted(result, DespatchWeb));
         Assert.Equal(TileAccessReason.Granted, Reason(result, DespatchWeb));
@@ -88,9 +82,7 @@ public class TileAccessResolverTests
         Seed(ctx, roleIdsForContact: [DispatcherRole]);
         ctx.RolePermissions.Add(Grant(DispatcherRole, DespatchWeb));
         ctx.RolePermissions.Add(Grant(DispatcherRole, Tracking));
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         Assert.False(Granted(result, Tracking));
         Assert.Equal(TileAccessReason.NotEnabledForTenant, Reason(result, Tracking));
@@ -103,9 +95,7 @@ public class TileAccessResolverTests
         Seed(ctx, roleIdsForContact: [AdminRole, DispatcherRole]);
         ctx.RolePermissions.Add(Grant(AdminRole, Configurator));
         ctx.RolePermissions.Add(Grant(DispatcherRole, DespatchWeb));
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         Assert.True(Granted(result, Configurator));
         Assert.True(Granted(result, DespatchWeb));
@@ -117,9 +107,7 @@ public class TileAccessResolverTests
         await using var ctx = NewContext(nameof(Inactive_roles_are_ignored));
         Seed(ctx, roleIdsForContact: [DispatcherRole], inactiveRoleIds: [DispatcherRole]);
         ctx.RolePermissions.Add(Grant(DispatcherRole, DespatchWeb));
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         // No ACTIVE role, so no grants resolve, so gate 2 is unconfigured for
         // this contact and does not restrict. It must NOT silently inherit the
@@ -137,9 +125,7 @@ public class TileAccessResolverTests
         ctx.RolePermissions.Add(Grant(DispatcherRole, Configurator));
         ctx.RolePermissions.Add(Grant(DispatcherRole, Configurator, clientId: ClientId, level: 0));
         ctx.RolePermissions.Add(Grant(DispatcherRole, DespatchWeb));
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         Assert.False(Granted(result, Configurator));
         Assert.Equal(TileAccessReason.RoleLacksTile, Reason(result, Configurator));
@@ -154,9 +140,7 @@ public class TileAccessResolverTests
         ctx.RolePermissions.Add(Grant(DispatcherRole, Configurator));
         // An override belonging to a DIFFERENT client must not leak across.
         ctx.RolePermissions.Add(Grant(DispatcherRole, Configurator, clientId: 999, level: 0));
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator]);
 
         Assert.True(Granted(result, Configurator));
     }
@@ -168,9 +152,7 @@ public class TileAccessResolverTests
         Seed(ctx, roleIdsForContact: [DispatcherRole], clientTypeId: 5);
         // A grant that would otherwise restrict them to DespatchWeb only.
         ctx.RolePermissions.Add(Grant(DispatcherRole, DespatchWeb));
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         Assert.All(result, d => Assert.True(d.Granted));
         Assert.Equal(TileAccessReason.DfAdminBypass, Reason(result, Configurator));
@@ -185,9 +167,7 @@ public class TileAccessResolverTests
         await using var ctx = NewContext(nameof(Legacy_single_role_is_used_when_no_stacked_roles_exist));
         Seed(ctx, roleIdsForContact: [], legacyContactRoleId: DispatcherRole);
         ctx.RolePermissions.Add(Grant(DispatcherRole, DespatchWeb));
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         Assert.True(Granted(result, DespatchWeb));
         Assert.False(Granted(result, Configurator));
@@ -208,9 +188,7 @@ public class TileAccessResolverTests
             Allowed = false,
             AccessLevel = null
         });
-        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var result = await Resolve(ctx, enabled: [Configurator, DespatchWeb]);
+        var result = await SaveAndResolve(ctx, enabled: [Configurator, DespatchWeb]);
 
         Assert.False(Granted(result, Configurator));
         Assert.True(Granted(result, DespatchWeb));
@@ -222,6 +200,13 @@ public class TileAccessResolverTests
         DynamicDespatchDbContext ctx, string[] enabled)
         => await new TileAccessResolver(ctx).ResolveAsync(
             ContactId, ClientId, new HashSet<string>(enabled, StringComparer.OrdinalIgnoreCase));
+
+    private static async Task<IReadOnlyList<TileAccess>> SaveAndResolve(
+        DynamicDespatchDbContext ctx, string[] enabled)
+    {
+        await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return await Resolve(ctx, enabled);
+    }
 
     private static bool Granted(IReadOnlyList<TileAccess> r, string key)
         => r.Single(d => d.TileKey == key).Granted;
@@ -269,32 +254,8 @@ public class TileAccessResolverTests
         // A non-tile feature, to prove the resolver only ever decides tiles.
         ctx.Features.Add(NewFeature("cfg-fleet", "MenuItem"));
 
-        foreach (var roleId in new[] { AdminRole, DispatcherRole })
-        {
-            ctx.TblContactRoles.Add(new TblContactRole
-            {
-                ContactRoleId = roleId,
-                IsActive = !inactiveRoleIds.Contains(roleId)
-            });
-        }
-
-        foreach (var roleId in roleIdsForContact)
-        {
-            ctx.TblContactContactRoles.Add(new TblContactContactRole
-            {
-                ClientContactId = ContactId,
-                ContactRoleId = roleId
-            });
-        }
-
-        ctx.TucClientContacts.Add(new TucClientContact
-        {
-            UcctId = ContactId,
-            UcctClientId = ClientId,
-            ContactRoleId = legacyContactRoleId,
-            // Required by the scaffold; irrelevant to the rules under test.
-            CreatedBy = Stub, LastModifiedBy = Stub
-        });
+        DespatchTestContext.AddContactWithRoles(
+            ctx, ContactId, ClientId, [AdminRole, DispatcherRole], roleIdsForContact, inactiveRoleIds, legacyContactRoleId);
 
         ctx.TucClients.Add(new TucClient
         {
@@ -313,16 +274,5 @@ public class TileAccessResolverTests
     private static Feature NewFeature(string key, string category)
         => new() { FeatureKey = key, DisplayName = key, Description = Stub, Category = category };
 
-    private static DynamicDespatchDbContext NewContext(string name)
-    {
-        var options = new DbContextOptionsBuilder<DespatchContext>()
-            .UseInMemoryDatabase(name)
-            .ConfigureWarnings(w => w.Ignore(
-                Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
-
-        // The connection-string manager is never consulted: OnConfiguring
-        // short-circuits when the options are already configured.
-        return new DynamicDespatchDbContext(options, Substitute.For<IConnectionStringManager>());
-    }
+    private static DynamicDespatchDbContext NewContext(string name) => DespatchTestContext.NewDynamicContext(name);
 }

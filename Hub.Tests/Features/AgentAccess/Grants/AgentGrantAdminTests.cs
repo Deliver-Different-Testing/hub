@@ -27,17 +27,10 @@ public class AgentGrantAdminTests
 
         public Rig(Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor? interceptor = null)
         {
-            var services = new ServiceCollection();
-            services.AddLogging();
-            var name = Guid.NewGuid().ToString("N");
-            services.AddDbContext<AgentAccessOpenIddictDbContext>((sp, o) =>
+            Provider = AgentAccessTestHelpers.BuildOpenIddictProvider(o =>
             {
-                o.UseInMemoryDatabase(name);
-                o.UseOpenIddict<Guid>();
                 if (interceptor is not null) o.AddInterceptors(interceptor);
             });
-            services.AddOpenIddict().AddCore(c => c.UseEntityFrameworkCore().UseDbContext<AgentAccessOpenIddictDbContext>().ReplaceDefaultEntities<Guid>());
-            Provider = services.BuildServiceProvider();
             Store = new AgentGrantStore(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
             Admin = new AgentGrantAdmin(Provider.GetRequiredService<IServiceScopeFactory>(), Store);
         }
@@ -61,15 +54,7 @@ public class AgentGrantAdminTests
             descriptor.Scopes.Add("mcp");
             if (notified is not null) descriptor.Properties["notified_utc"] = System.Text.Json.JsonSerializer.SerializeToElement(notified);
             if (lastUsed is not null) descriptor.Properties["last_used_utc"] = System.Text.Json.JsonSerializer.SerializeToElement(lastUsed);
-            var grant = await manager.CreateAsync(descriptor, Ct);
-            var id = (await manager.GetIdAsync(grant, Ct))!;
-
-            // The in-memory store has no computed columns; SQL Server fills TenantId from Properties.tenant_id.
-            var ctx = scope.ServiceProvider.GetRequiredService<AgentAccessOpenIddictDbContext>();
-            var row = await ctx.Set<OpenIddictEntityFrameworkCoreAuthorization<Guid>>().FindAsync([Guid.Parse(id)], Ct);
-            ctx.Entry(row!).Property<int?>("TenantId").CurrentValue = tenantId;
-            await ctx.SaveChangesAsync(Ct);
-            return id;
+            return await AgentAccessTestHelpers.CreateGrantAsync(scope, descriptor, tenantId, Ct);
         }
 
         public async Task<string?> PropertyOf(string id, string name)
@@ -82,12 +67,7 @@ public class AgentGrantAdminTests
             return doc.RootElement.TryGetProperty(name, out var value) ? value.GetString() : null;
         }
 
-        public async Task<string?> StatusOf(string id)
-        {
-            using var scope = Provider.CreateScope();
-            var ctx = scope.ServiceProvider.GetRequiredService<AgentAccessOpenIddictDbContext>();
-            return (await ctx.Set<OpenIddictEntityFrameworkCoreAuthorization<Guid>>().FindAsync([Guid.Parse(id)], Ct))!.Status;
-        }
+        public Task<string?> StatusOf(string id) => AgentAccessTestHelpers.GrantStatusAsync(Provider, id, Ct);
 
         public ValueTask DisposeAsync() => Provider.DisposeAsync();
     }
@@ -286,17 +266,23 @@ public class AgentGrantAdminTests
         return new AgentGrantAdmin(services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), store);
     }
 
+    private static IOpenIddictAuthorizationManager ManagerThatCannotRevoke(string id, string statusAfterwards)
+    {
+        var manager = Substitute.For<IOpenIddictAuthorizationManager>();
+        var authorization = new object();
+        manager.FindByIdAsync(id, Arg.Any<CancellationToken>()).Returns(new ValueTask<object?>(authorization));
+        manager.TryRevokeAsync(authorization, Arg.Any<CancellationToken>()).Returns(new ValueTask<bool>(false));
+        manager.GetStatusAsync(authorization, Arg.Any<CancellationToken>()).Returns(new ValueTask<string?>(statusAfterwards));
+        return manager;
+    }
+
     [Fact]
     public async Task A_revoke_the_manager_could_not_apply_is_a_failure_and_leaves_the_liveness_key()
     {
         await using var rig = new Rig();
         var id = await rig.AddGrant(await rig.AddApp("dfrnt-claude", "Claude"), "55", 12);
         await rig.Store.MarkLiveAsync(id, Ct);
-        var manager = Substitute.For<IOpenIddictAuthorizationManager>();
-        var authorization = new object();
-        manager.FindByIdAsync(id, Arg.Any<CancellationToken>()).Returns(new ValueTask<object?>(authorization));
-        manager.TryRevokeAsync(authorization, Arg.Any<CancellationToken>()).Returns(new ValueTask<bool>(false));
-        manager.GetStatusAsync(authorization, Arg.Any<CancellationToken>()).Returns(new ValueTask<string?>(Statuses.Valid));
+        var manager = ManagerThatCannotRevoke(id, statusAfterwards: Statuses.Valid);
 
         var result = await AdminWithManager(rig, manager, rig.Store).RevokeAsync(id, 12, "55", false, Ct);
 
@@ -309,11 +295,7 @@ public class AgentGrantAdminTests
     {
         await using var rig = new Rig();
         var id = await rig.AddGrant(await rig.AddApp("dfrnt-claude", "Claude"), "55", 12);
-        var manager = Substitute.For<IOpenIddictAuthorizationManager>();
-        var authorization = new object();
-        manager.FindByIdAsync(id, Arg.Any<CancellationToken>()).Returns(new ValueTask<object?>(authorization));
-        manager.TryRevokeAsync(authorization, Arg.Any<CancellationToken>()).Returns(new ValueTask<bool>(false));
-        manager.GetStatusAsync(authorization, Arg.Any<CancellationToken>()).Returns(new ValueTask<string?>(Statuses.Revoked));
+        var manager = ManagerThatCannotRevoke(id, statusAfterwards: Statuses.Revoked);
 
         Assert.Equal(AgentGrantRevokeResult.Revoked, await AdminWithManager(rig, manager, rig.Store).RevokeAsync(id, 12, "55", false, Ct));
     }

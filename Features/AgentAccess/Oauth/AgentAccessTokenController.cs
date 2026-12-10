@@ -61,7 +61,7 @@ public class AgentAccessTokenController(
             return await TokenExchangeAsync(request);
         }
 
-        return Refuse(Errors.UnsupportedGrantType, "This grant type is not supported.");
+        return this.Refuse(Errors.UnsupportedGrantType, "This grant type is not supported.");
     }
 
     private async Task<IActionResult> RefreshAsync()
@@ -74,11 +74,11 @@ public class AgentAccessTokenController(
         var authorization = authorizationId is null ? null : await authorizations.FindByIdAsync(authorizationId, cancellationToken);
         if (authorization is null)
         {
-            return Refuse(Errors.InvalidGrant, "The authorization cannot be found.");
+            return this.Refuse(Errors.InvalidGrant, "The authorization cannot be found.");
         }
 
         var evaluation = await EvaluateAsync(authorization, authorizationId!, cancellationToken);
-        if (evaluation.Decision.Verdict == AgentGrantVerdict.Refuse) return Refuse(evaluation.Decision.Error!, evaluation.Decision.Description);
+        if (evaluation.Decision.Verdict == AgentGrantVerdict.Refuse) return this.Refuse(evaluation.Decision.Error!, evaluation.Decision.Description);
 
         await grants.MarkLiveAsync(authorizationId!, cancellationToken);
 
@@ -100,26 +100,26 @@ public class AgentAccessTokenController(
 
         if (!string.Equals(request.ClientId, AgentAccessClientSeeder.ReservedTokenExchangeClientId, StringComparison.Ordinal))
         {
-            return Refuse(Errors.UnauthorizedClient, "Only the MCP server may exchange tokens.");
+            return this.Refuse(Errors.UnauthorizedClient, "Only the MCP server may exchange tokens.");
         }
 
         var subjectToken = request.GetParameter("subject_token")?.ToString();
         var subjectType = request.GetParameter("subject_token_type")?.ToString();
         if (string.IsNullOrEmpty(subjectToken) || !string.Equals(subjectType, AccessTokenType, StringComparison.Ordinal))
         {
-            return Refuse(Errors.InvalidRequest, "A subject_token of type access_token is required.");
+            return this.Refuse(Errors.InvalidRequest, "A subject_token of type access_token is required.");
         }
 
         var validated = await subjectTokens.ValidateAsync(subjectToken);
         if (validated.Token is not { } subject)
         {
-            return Refuse(Errors.InvalidGrant, validated.Error);
+            return this.Refuse(Errors.InvalidGrant, validated.Error);
         }
 
         var authorization = await authorizations.FindByIdAsync(subject.AuthorizationId, cancellationToken);
         if (authorization is null)
         {
-            return Refuse(Errors.InvalidGrant, "The authorization cannot be found.");
+            return this.Refuse(Errors.InvalidGrant, "The authorization cannot be found.");
         }
 
         var properties = await authorizations.GetPropertiesAsync(authorization, cancellationToken);
@@ -127,11 +127,11 @@ public class AgentAccessTokenController(
             || tenantId != subject.TenantId
             || !string.Equals(userId, subject.Subject, StringComparison.Ordinal))
         {
-            return Refuse(Errors.InvalidGrant, "The subject token does not match its authorization.");
+            return this.Refuse(Errors.InvalidGrant, "The subject token does not match its authorization.");
         }
 
         var evaluation = await EvaluateAsync(authorization, subject.AuthorizationId, cancellationToken);
-        if (evaluation.Decision.Verdict == AgentGrantVerdict.Refuse) return Refuse(evaluation.Decision.Error!, evaluation.Decision.Description);
+        if (evaluation.Decision.Verdict == AgentGrantVerdict.Refuse) return this.Refuse(evaluation.Decision.Error!, evaluation.Decision.Description);
 
         await grants.MarkLiveAsync(subject.AuthorizationId, cancellationToken);
         await TouchLastUsedAsync(authorization, properties, cancellationToken);
@@ -246,13 +246,4 @@ public class AgentAccessTokenController(
                && properties.TryGetValue("user_id", out var user) && user.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(userId = user.GetString()!)
                && properties.TryGetValue("contact_id", out var contact) && contact.ValueKind == JsonValueKind.Number && contact.TryGetInt32(out contactId);
     }
-
-    private IActionResult Refuse(string error, string? description) =>
-        Forbid(
-            new AuthenticationProperties(new Dictionary<string, string?>
-            {
-                [OpenIddictServerAspNetCoreConstants.Properties.Error] = error,
-                [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = description
-            }),
-            OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 }

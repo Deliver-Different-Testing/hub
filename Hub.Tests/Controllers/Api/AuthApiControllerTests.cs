@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Routing;
 using NSubstitute;
+using static Hub.Tests.Helpers.ApiControllerTestHelpers;
 
 namespace Hub.Tests.Controllers.Api;
 
@@ -23,13 +24,6 @@ public class AuthApiControllerTests
 
     private static LoginViewModel Model(string? returnUrl = null) =>
         new() { Email = "staff@test.com", Password = "TestPassword1!", ReturnUrl = returnUrl };
-
-    private static T Body<T>(IActionResult result, int status)
-    {
-        var obj = Assert.IsAssignableFrom<ObjectResult>(result);
-        Assert.Equal(status, obj.StatusCode ?? 200);
-        return Assert.IsAssignableFrom<T>(obj.Value);
-    }
 
     // ---- login ----
 

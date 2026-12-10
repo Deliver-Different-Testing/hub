@@ -86,16 +86,7 @@ public class AgentAccessConnectionsApiControllerTests : IDisposable
 
         public Rig()
         {
-            var services = new ServiceCollection();
-            services.AddLogging();
-            var name = Guid.NewGuid().ToString("N");
-            services.AddDbContext<AgentAccessOpenIddictDbContext>(o =>
-            {
-                o.UseInMemoryDatabase(name);
-                o.UseOpenIddict<Guid>();
-            });
-            services.AddOpenIddict().AddCore(c => c.UseEntityFrameworkCore().UseDbContext<AgentAccessOpenIddictDbContext>().ReplaceDefaultEntities<Guid>());
-            Provider = services.BuildServiceProvider();
+            Provider = AgentAccessTestHelpers.BuildOpenIddictProvider();
             Store = new AgentGrantStore(Cache);
             GrantAdmin = new AgentGrantAdmin(Provider.GetRequiredService<IServiceScopeFactory>(), Store);
         }
@@ -105,29 +96,16 @@ public class AgentAccessConnectionsApiControllerTests : IDisposable
             using var scope = Provider.CreateScope();
             var apps = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
             var app = await apps.CreateAsync(new OpenIddictApplicationDescriptor { ClientId = "dfrnt-claude", DisplayName = "Claude" }, Ct);
-            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>();
-            var grant = await manager.CreateAsync(new OpenIddictAuthorizationDescriptor
+            var id = await AgentAccessTestHelpers.CreateGrantAsync(scope, new OpenIddictAuthorizationDescriptor
             {
                 ApplicationId = await apps.GetIdAsync(app, Ct), Subject = userId, Type = AuthorizationTypes.Permanent,
                 Status = Statuses.Valid, CreationDate = DateTimeOffset.UtcNow
-            }, Ct);
-            var id = (await manager.GetIdAsync(grant, Ct))!;
-
-            // The in-memory store has no computed columns; SQL Server fills TenantId from Properties.tenant_id.
-            var ctx = scope.ServiceProvider.GetRequiredService<AgentAccessOpenIddictDbContext>();
-            var row = await ctx.Set<OpenIddictEntityFrameworkCoreAuthorization<Guid>>().FindAsync([Guid.Parse(id)], Ct);
-            ctx.Entry(row!).Property<int?>("TenantId").CurrentValue = tenantId;
-            await ctx.SaveChangesAsync(Ct);
+            }, tenantId, Ct);
             await Store.MarkLiveAsync(id, Ct);
             return id;
         }
 
-        public async Task<string?> StatusOf(string id)
-        {
-            using var scope = Provider.CreateScope();
-            var ctx = scope.ServiceProvider.GetRequiredService<AgentAccessOpenIddictDbContext>();
-            return (await ctx.Set<OpenIddictEntityFrameworkCoreAuthorization<Guid>>().FindAsync([Guid.Parse(id)], Ct))!.Status;
-        }
+        public Task<string?> StatusOf(string id) => AgentAccessTestHelpers.GrantStatusAsync(Provider, id, Ct);
 
         public async Task<bool> IsLive(string id) => await Cache.GetAsync("agent-grant:" + id, Ct) is not null;
 
@@ -146,12 +124,16 @@ public class AgentAccessConnectionsApiControllerTests : IDisposable
     [InlineData("Basic abc")]
     public async Task A_missing_or_malformed_token_is_refused_and_nothing_is_read_or_changed(string? key)
     {
+        await AssertRefusedAndNothingTouched(key);
+    }
+
+    private async Task AssertRefusedAndNothingTouched(string? authorization)
+    {
         var admin = Substitute.For<IAgentGrantAdmin>();
         var sut = Controller(admin);
 
-        Assert.IsType<UnauthorizedResult>(await sut.List(12, key, Ct));
-        Assert.IsType<UnauthorizedResult>(await sut.Revoke("g1", 12, Admin, key, Ct));
-
+        Assert.IsType<UnauthorizedResult>(await sut.List(12, authorization, Ct));
+        Assert.IsType<UnauthorizedResult>(await sut.Revoke("g1", 12, Admin, authorization, Ct));
         await _directory.DidNotReceiveWithAnyArgs().ListAsync(0, Ct);
         await admin.DidNotReceiveWithAnyArgs().RevokeAsync(null!, 0, null!, false, Ct);
         _audit.DidNotReceiveWithAnyArgs().GrantRevoked(0, null!, null!, null!, null!);
@@ -348,14 +330,7 @@ public class AgentAccessConnectionsApiControllerTests : IDisposable
     [MemberData(nameof(BadTokens))]
     public async Task A_wrong_audience_issuer_expiry_signature_or_subject_is_refused(string authorization)
     {
-        var admin = Substitute.For<IAgentGrantAdmin>();
-        var sut = Controller(admin);
-
-        Assert.IsType<UnauthorizedResult>(await sut.List(12, authorization, Ct));
-        Assert.IsType<UnauthorizedResult>(await sut.Revoke("g1", 12, Admin, authorization, Ct));
-        await _directory.DidNotReceiveWithAnyArgs().ListAsync(0, Ct);
-        await admin.DidNotReceiveWithAnyArgs().RevokeAsync(null!, 0, null!, false, Ct);
-        _audit.DidNotReceiveWithAnyArgs().GrantRevoked(0, null!, null!, null!, null!);
+        await AssertRefusedAndNothingTouched(authorization);
     }
 
     [Fact]

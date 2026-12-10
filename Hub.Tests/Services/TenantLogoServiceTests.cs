@@ -33,6 +33,12 @@ public class TenantLogoServiceTests : IDisposable
 
     private Hub.Services.TenantLogoService CreateService() => new(_mockS3, _cache);
 
+    private Hub.Services.TenantLogoService CreateServiceWithNoLogoInS3()
+    {
+        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None).ThrowsAsync(new AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
+        return CreateService();
+    }
+
     [Fact]
     public async Task GetLogoUrlAsync_Cached_ReturnsCachedValue()
     {
@@ -62,8 +68,7 @@ public class TenantLogoServiceTests : IDisposable
     [Fact]
     public async Task GetLogoUrlAsync_S3NotFound_ReturnsFallback()
     {
-        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None).ThrowsAsync(new AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
-        var service = CreateService();
+        var service = CreateServiceWithNoLogoInS3();
 
         var result = await service.GetLogoUrlAsync();
 
@@ -124,8 +129,7 @@ public class TenantLogoServiceTests : IDisposable
     [Fact]
     public async Task LogoExistsAsync_NotFound_ReturnsFalse()
     {
-        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None).ThrowsAsync(new AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
-        var service = CreateService();
+        var service = CreateServiceWithNoLogoInS3();
 
         var result = await service.LogoExistsAsync();
 
@@ -218,5 +222,96 @@ public class TenantLogoServiceTests : IDisposable
         service.ClearCache();
 
         Assert.False(_cache.TryGetValue("tenant_logo_url_test-bucket", out _));
+    }
+
+    [Fact]
+    public async Task ClearCache_AlsoClearsTheETag()
+    {
+        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None)
+            .Returns(new GetObjectMetadataResponse { ETag = "\"v1\"" }, new GetObjectMetadataResponse { ETag = "\"v2\"" });
+        var service = CreateService();
+        Assert.Equal("v1", await service.GetLogoETagAsync());
+
+        service.ClearCache();
+
+        Assert.Equal("v2", await service.GetLogoETagAsync());
+    }
+
+    // ETag tests
+    [Fact]
+    public async Task GetLogoETagAsync_ReturnsETagWithoutQuotes()
+    {
+        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None)
+            .Returns(new GetObjectMetadataResponse { ETag = "\"abc123\"" });
+
+        Assert.Equal("abc123", await CreateService().GetLogoETagAsync());
+    }
+
+    [Fact]
+    public async Task GetLogoETagAsync_IsCached()
+    {
+        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None)
+            .Returns(new GetObjectMetadataResponse { ETag = "\"abc123\"" });
+        var service = CreateService();
+
+        await service.GetLogoETagAsync();
+        await service.GetLogoETagAsync();
+
+        await _mockS3.Received(1).GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task GetLogoETagAsync_NoLogo_ReturnsNullAndIsCached()
+    {
+        _mockS3.GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None)
+            .ThrowsAsync(new AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
+        var service = CreateService();
+
+        Assert.Null(await service.GetLogoETagAsync());
+        Assert.Null(await service.GetLogoETagAsync());
+
+        await _mockS3.Received(1).GetObjectMetadataAsync(Arg.Any<GetObjectMetadataRequest>(), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task GetLogoETagAsync_EmptyBucket_ReturnsNull()
+    {
+        Environment.SetEnvironmentVariable("S3BucketBulk", "");
+
+        Assert.Null(await CreateService().GetLogoETagAsync());
+    }
+
+    // Stream tests
+    [Fact]
+    public async Task OpenLogoImageAsync_StreamsTheObjectWithItsETag()
+    {
+        _mockS3.GetObjectAsync(Arg.Any<GetObjectRequest>(), CancellationToken.None)
+            .Returns(new GetObjectResponse { ETag = "\"abc123\"", ResponseStream = new MemoryStream([1, 2, 3]) });
+
+        using var image = await CreateService().OpenLogoImageAsync();
+
+        Assert.NotNull(image);
+        Assert.Equal("abc123", image.ETag);
+        Assert.Equal(3, image.Content.Length);
+        await _mockS3.Received(1).GetObjectAsync(
+            Arg.Is<GetObjectRequest>(r => r.BucketName == "test-bucket" && r.Key == "tenantLogo.png"), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task OpenLogoImageAsync_NotFound_ReturnsNull()
+    {
+        _mockS3.GetObjectAsync(Arg.Any<GetObjectRequest>(), CancellationToken.None)
+            .ThrowsAsync(new AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
+
+        Assert.Null(await CreateService().OpenLogoImageAsync());
+    }
+
+    [Fact]
+    public async Task OpenLogoImageAsync_EmptyBucket_ReturnsNullWithoutCallingS3()
+    {
+        Environment.SetEnvironmentVariable("S3BucketBulk", "");
+
+        Assert.Null(await CreateService().OpenLogoImageAsync());
+        await _mockS3.DidNotReceive().GetObjectAsync(Arg.Any<GetObjectRequest>(), CancellationToken.None);
     }
 }

@@ -1,8 +1,8 @@
-using System.Net;
 using System.Text.Json;
 using Hub.Features.AgentAccess;
 using Hub.Features.AgentAccess.Gate;
 using Hub.Features.AgentAccess.Keys;
+using Hub.Tests.Features.AgentAccess.Oauth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -143,28 +143,6 @@ public class AgentAccessKeyRecoveryTests
         return client;
     }
 
-    private static async Task<WebApplication> StartAsync(AgentAccessOAuthSettings? settings)
-    {
-        var gate = Substitute.For<IAgentAccessGate>();
-        gate.EvaluateAsync(Arg.Any<CancellationToken>()).Returns(new AgentAccessDecision(true, AgentAccessReason.Enabled));
-        var tenants = Substitute.For<IAgentAccessTenantResolver>();
-        tenants.ResolveAsync(Arg.Any<CancellationToken>()).Returns(new AgentAccessTenant(12, "urgent", "Urgent Couriers"));
-
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(gate);
-        builder.Services.AddSingleton(tenants);
-        builder.Services.AddAuthentication("Cookies").AddCookie("Cookies");
-        builder.Services.AddAuthorization();
-        builder.Services.AddAgentAccessOAuth("Server=unused;Database=unused;", settings);
-
-        var app = builder.Build();
-        app.UseRouting();
-        app.UseAgentAccessEndpointGate();
-        app.UseAuthentication();
-        app.UseAuthorization();
-
-        await app.StartAsync();
-        return app;
-    }
+    private static Task<WebApplication> StartAsync(AgentAccessOAuthSettings? settings) =>
+        OauthPipelineTestHelpers.StartAsync(AgentAccessReason.Enabled, settings);
 }

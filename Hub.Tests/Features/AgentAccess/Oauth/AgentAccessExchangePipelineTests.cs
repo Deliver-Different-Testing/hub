@@ -135,11 +135,7 @@ public partial class AgentAccessAuthorizePipelineTests
         var pass = await AppPass(await TokenExchange(app, refreshed.Access));
         Assert.Contains("dfrnt-apps", pass.Audiences);
 
-        using (var scope = app.Services.CreateScope())
-        {
-            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>();
-            await foreach (var authorization in manager.ListAsync(null, null, Ct)) await manager.TryRevokeAsync(authorization, Ct);
-        }
+        await OauthPipelineTestHelpers.RevokeAllAuthorizationsAsync(app, Ct);
 
         await AssertRefused(await TokenExchange(app, refreshed.Access), "invalid_grant");
         await AssertRefused(await Refresh(app, refreshed.Refresh), "invalid_grant");
@@ -292,11 +288,7 @@ public partial class AgentAccessAuthorizePipelineTests
     {
         var (app, tokens, _) = await ConnectedAsync();
         await using var _ = app;
-        using (var scope = app.Services.CreateScope())
-        {
-            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>();
-            await foreach (var authorization in manager.ListAsync(null, null, Ct)) await manager.TryRevokeAsync(authorization, Ct);
-        }
+        await OauthPipelineTestHelpers.RevokeAllAuthorizationsAsync(app, Ct);
 
         await AssertRefused(await TokenExchange(app, tokens.Access), "invalid_grant");
     }

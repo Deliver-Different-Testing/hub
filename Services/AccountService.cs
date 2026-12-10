@@ -1,16 +1,14 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Hub.Features.ApiKeys;
 using Hub.Interfaces;
 using Hub.Shared;
 using Hub.ViewModels;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.IdentityModel.Tokens;
 using Serilog;
 
 namespace Hub.Services;
@@ -130,6 +128,31 @@ public class AccountService(
         return AuthResult.Redirect(AsureBookingRedirect(model.Email, masterUser.CurrentTenant.Code) ?? HomeUrl);
     }
 
+    // Ad-click ids and the GA cross-domain linker value, passed from urgent.co.nz so the booking page's
+    // GTM can attribute the booking. Nothing else from the request is forwarded.
+    private static readonly string[] AttributionParamNames = ["gclid", "gbraid", "wbraid", "_gl"];
+    private static readonly Regex AttributionValue = new(@"^[A-Za-z0-9_.*\-]{1,512}\z", RegexOptions.Compiled);
+
+    private static string WithAttributionParams(string bookingUrl, IQueryCollection query)
+    {
+        var forwarded = AttributionParamNames
+            .Select(name => (name, value: query[name].ToString()))
+            .Where(p => AttributionValue.IsMatch(p.value))
+            .Select(p => $"{p.name}={p.value}")
+            .ToList();
+
+        if (forwarded.Count == 0 || !Uri.TryCreate(bookingUrl, UriKind.Absolute, out var uri))
+        {
+            return bookingUrl;
+        }
+
+        // The host comes only from TenantURL; values are limited to URL-safe characters, so no escaping is needed.
+        var builder = new UriBuilder(uri);
+        var existing = builder.Query.TrimStart('?');
+        builder.Query = string.Join('&', existing.Length > 0 ? forwarded.Prepend(existing) : forwarded);
+        return builder.Uri.AbsoluteUri;
+    }
+
     public async Task<AuthResult> CreditCardLoginAsync(HttpContext httpContext)
     {
         var presetEmail = Environment.GetEnvironmentVariable("CreditCardEmail") ?? string.Empty;
@@ -196,7 +219,7 @@ public class AccountService(
             return AuthResult.Redirect(HomeUrl);
         }
 
-        var bookingUrl = tenantUrl.Replace("app_name", "booking");
+        var bookingUrl = WithAttributionParams(tenantUrl.Replace("app_name", "booking"), httpContext.Request.Query);
         Log.Information("Redirecting user {ModelEmail} to booking app with creca param: {BookingUrl}", presetEmail,
             bookingUrl);
         return AuthResult.Redirect(bookingUrl);
@@ -762,14 +785,8 @@ public class AccountService(
 
         // Verify this Hub serves the tenant the token was issued for. Prevents a token
         // generated for one tenant being replayed at another tenant's Hub.
-        var hostTenant = ExtractTenantFromHost(httpContext.Request.Host.Host);
-        if (hostTenant == null ||
-            !string.Equals(hostTenant, masterUser.CurrentTenant.Code, StringComparison.OrdinalIgnoreCase) ||
-            masterUser.CurrentTenant.TenantId != payload.TenantId)
+        if (!TokenTenantMatchesHost(httpContext, masterUser, payload.TenantId, payload.UserId, "AcceptTenantSwitchToken"))
         {
-            Log.Warning(
-                "AcceptTenantSwitchToken: token tenant {TokenTenant}/{TokenCode} does not match host {HostTenant} (user {UserId})",
-                payload.TenantId, masterUser.CurrentTenant.Code, hostTenant, payload.UserId);
             return false;
         }
 
@@ -791,6 +808,23 @@ public class AccountService(
         await SignInUserAsync(httpContext, claims, payload.RememberMe);
 
         return true;
+    }
+
+    private bool TokenTenantMatchesHost(HttpContext httpContext, Hub.Models.Master.User masterUser, int tokenTenantId, int userId, string flow)
+    {
+        var tenant = masterUser.CurrentTenant!;
+        var hostTenant = ExtractTenantFromHost(httpContext.Request.Host.Host);
+        if (hostTenant != null &&
+            string.Equals(hostTenant, tenant.Code, StringComparison.OrdinalIgnoreCase) &&
+            tenant.TenantId == tokenTenantId)
+        {
+            return true;
+        }
+
+        Log.Warning(
+            "{Flow}: token tenant {TokenTenant}/{TokenCode} does not match host {HostTenant} (user {UserId})",
+            flow, tokenTenantId, tenant.Code, hostTenant, userId);
+        return false;
     }
 
     private sealed record TenantSwitchTokenPayload(int UserId, int TenantId, long ExpiresAt, bool RememberMe);
@@ -824,14 +858,8 @@ public class AccountService(
 
         // This Hub must serve the tenant the token was issued for, so a token can't be replayed
         // at another tenant's Hub.
-        var hostTenant = ExtractTenantFromHost(httpContext.Request.Host.Host);
-        if (hostTenant == null ||
-            !string.Equals(hostTenant, masterUser.CurrentTenant.Code, StringComparison.OrdinalIgnoreCase) ||
-            masterUser.CurrentTenant.TenantId != payload.TenantId)
+        if (!TokenTenantMatchesHost(httpContext, masterUser, payload.TenantId, payload.UserId, "AcceptCourierAppToken"))
         {
-            Log.Warning(
-                "AcceptCourierAppToken: token tenant {TokenTenant}/{TokenCode} does not match host {HostTenant} (user {UserId})",
-                payload.TenantId, masterUser.CurrentTenant.Code, hostTenant, payload.UserId);
             return false;
         }
 

@@ -1,4 +1,5 @@
 using Hub.Models.Master;
+using Hub.Tests.Helpers;
 using Hub.Services;
 using Hub.ViewModels;
 using Microsoft.Data.Sqlite;
@@ -51,22 +52,32 @@ public class PartnerDirectoryServiceTests : IDisposable
                 Code = "third", CountryCode = "US", TimeZone = "Eastern Standard Time"
             });
 
-        context.IntMgrPartnerDirectoryListings.AddRange(
-            new IntMgrPartnerDirectoryListing
-            {
-                TenantId = 1, BaseUrl = "https://tenant1.example.com", Description = "Tenant 1 Partner",
-                Region = "NZ", IsActive = true, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
-            },
-            new IntMgrPartnerDirectoryListing
-            {
-                TenantId = 2, BaseUrl = "https://tenant2.example.com", Description = "Tenant 2 Partner",
-                Region = "AU", IsActive = false, CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
-            });
+        TestMasterContextFactory.AddPartnerListings(context);
 
         context.SaveChanges();
     }
 
     private PartnerDirectoryService CreateService() => new(_context);
+
+    private async Task AddLinkRequestAsync(int requestingTenantId, int targetTenantId, string status)
+    {
+        _context.IntMgrPartnerDirectoryLinkRequests.Add(new IntMgrPartnerDirectoryLinkRequest
+        {
+            RequestingTenantId = requestingTenantId, TargetTenantId = targetTenantId, Status = status,
+            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
+        });
+        await _context.SaveChangesAsync(TestContext.Current.CancellationToken);
+    }
+
+    private async Task<LinkRequestResponse?> CreateRequestAndClearTrackerAsync(PartnerDirectoryService service)
+    {
+        var created = await service.CreateLinkRequestAsync(new LinkRequestCreateRequest
+        {
+            RequestingTenantId = 1, TargetTenantId = 2
+        });
+        _context.ChangeTracker.Clear();
+        return created;
+    }
 
     [Fact]
     public async Task GetActiveListingsAsync_ReturnsOnlyActiveListings()
@@ -119,12 +130,7 @@ public class PartnerDirectoryServiceTests : IDisposable
     [Fact]
     public async Task GetActiveListingsAsync_WithViewingTenantId_AcceptedLink_HasExistingLinkTrue()
     {
-        _context.IntMgrPartnerDirectoryLinkRequests.Add(new IntMgrPartnerDirectoryLinkRequest
-        {
-            RequestingTenantId = 3, TargetTenantId = 1, Status = "Accepted",
-            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
-        });
-        await _context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await AddLinkRequestAsync(3, 1, "Accepted");
         var service = CreateService();
 
         var result = await service.GetActiveListingsAsync(viewingTenantId: 3);
@@ -137,12 +143,7 @@ public class PartnerDirectoryServiceTests : IDisposable
     [Fact]
     public async Task GetActiveListingsAsync_WithViewingTenantId_PendingRequest_HasPendingRequestTrue()
     {
-        _context.IntMgrPartnerDirectoryLinkRequests.Add(new IntMgrPartnerDirectoryLinkRequest
-        {
-            RequestingTenantId = 1, TargetTenantId = 3, Status = "Pending",
-            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
-        });
-        await _context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await AddLinkRequestAsync(1, 3, "Pending");
         var service = CreateService();
 
         var result = await service.GetActiveListingsAsync(viewingTenantId: 3);
@@ -155,12 +156,7 @@ public class PartnerDirectoryServiceTests : IDisposable
     [Fact]
     public async Task GetActiveListingsAsync_WithoutViewingTenantId_BothFlagsFalse()
     {
-        _context.IntMgrPartnerDirectoryLinkRequests.Add(new IntMgrPartnerDirectoryLinkRequest
-        {
-            RequestingTenantId = 1, TargetTenantId = 3, Status = "Accepted",
-            CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
-        });
-        await _context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await AddLinkRequestAsync(1, 3, "Accepted");
         var service = CreateService();
 
         var result = await service.GetActiveListingsAsync();
@@ -448,11 +444,7 @@ public class PartnerDirectoryServiceTests : IDisposable
     public async Task AcceptLinkRequestAsync_PendingRequest_UpdatesStatus()
     {
         var service = CreateService();
-        var created = await service.CreateLinkRequestAsync(new LinkRequestCreateRequest
-        {
-            RequestingTenantId = 1, TargetTenantId = 2
-        });
-        _context.ChangeTracker.Clear();
+        var created = await CreateRequestAndClearTrackerAsync(service);
 
         var result = await service.AcceptLinkRequestAsync(created!.Id);
 
@@ -476,11 +468,7 @@ public class PartnerDirectoryServiceTests : IDisposable
     public async Task AcceptLinkRequestAsync_AlreadyDeclined_ReturnsNull()
     {
         var service = CreateService();
-        var created = await service.CreateLinkRequestAsync(new LinkRequestCreateRequest
-        {
-            RequestingTenantId = 1, TargetTenantId = 2
-        });
-        _context.ChangeTracker.Clear();
+        var created = await CreateRequestAndClearTrackerAsync(service);
         await service.DeclineLinkRequestAsync(created!.Id, "No");
         _context.ChangeTracker.Clear();
 
@@ -493,11 +481,7 @@ public class PartnerDirectoryServiceTests : IDisposable
     public async Task DeclineLinkRequestAsync_PendingRequest_UpdatesStatusAndReason()
     {
         var service = CreateService();
-        var created = await service.CreateLinkRequestAsync(new LinkRequestCreateRequest
-        {
-            RequestingTenantId = 1, TargetTenantId = 2
-        });
-        _context.ChangeTracker.Clear();
+        var created = await CreateRequestAndClearTrackerAsync(service);
 
         var result = await service.DeclineLinkRequestAsync(created!.Id, "Not interested");
 
@@ -510,11 +494,7 @@ public class PartnerDirectoryServiceTests : IDisposable
     public async Task DeclineLinkRequestAsync_NullReason_SetsNullDeclineReason()
     {
         var service = CreateService();
-        var created = await service.CreateLinkRequestAsync(new LinkRequestCreateRequest
-        {
-            RequestingTenantId = 1, TargetTenantId = 2
-        });
-        _context.ChangeTracker.Clear();
+        var created = await CreateRequestAndClearTrackerAsync(service);
 
         var result = await service.DeclineLinkRequestAsync(created!.Id, null);
 
@@ -537,11 +517,7 @@ public class PartnerDirectoryServiceTests : IDisposable
     public async Task ClearLinkRequestAsync_PendingRequest_UpdatesStatusAndReason()
     {
         var service = CreateService();
-        var created = await service.CreateLinkRequestAsync(new LinkRequestCreateRequest
-        {
-            RequestingTenantId = 1, TargetTenantId = 2
-        });
-        _context.ChangeTracker.Clear();
+        var created = await CreateRequestAndClearTrackerAsync(service);
 
         var result = await service.ClearLinkRequestAsync(created!.Id, "Stale link");
 

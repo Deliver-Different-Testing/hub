@@ -44,6 +44,13 @@ public class BranchClaimRefresherTests
         return (Refresher(reader, interval), reader);
     }
 
+    private static (BranchClaimRefresher Refresher, IContactBranchReader Reader) BuildForUnrestrictedContact()
+    {
+        var reader = Substitute.For<IContactBranchReader>();
+        reader.ReadAsync(Conn, 9, Arg.Any<CancellationToken>()).Returns(Array.Empty<int>());
+        return (Refresher(reader), reader);
+    }
+
     private static BranchClaimRefresher Refresher(IContactBranchReader reader, TimeSpan? interval = null) =>
         new(reader, new MemoryCache(new MemoryCacheOptions()), new BranchClaimRefreshOptions(interval ?? TimeSpan.FromMinutes(5)));
 
@@ -212,9 +219,7 @@ public class BranchClaimRefresherTests
     [Fact]
     public async Task AFreshSignIn_IsNotUndoneByAnOlderCachedRead_TheUnrestrictedThenLimitedCase()
     {
-        var reader = Substitute.For<IContactBranchReader>();
-        reader.ReadAsync(Conn, 9, Arg.Any<CancellationToken>()).Returns(Array.Empty<int>());
-        var refresher = Refresher(reader);
+        var (refresher, reader) = BuildForUnrestrictedContact();
 
         // The person is unrestricted and a refresh caches that.
         Assert.Null(await refresher.RefreshAsync(Principal(branchIds: ""), Ct));
@@ -230,9 +235,7 @@ public class BranchClaimRefresherTests
     [Fact]
     public async Task WithoutSeeding_AnOlderCachedReadWouldHaveWidenedAccess_ProvingTheSeedMatters()
     {
-        var reader = Substitute.For<IContactBranchReader>();
-        reader.ReadAsync(Conn, 9, Arg.Any<CancellationToken>()).Returns(Array.Empty<int>());
-        var refresher = Refresher(reader);
+        var (refresher, reader) = BuildForUnrestrictedContact();
         await refresher.RefreshAsync(Principal(branchIds: ""), Ct);
 
         var rebuilt = await refresher.RefreshAsync(Principal(branchIds: "1"), Ct);   // sign-in did not seed

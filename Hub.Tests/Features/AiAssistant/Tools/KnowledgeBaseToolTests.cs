@@ -19,6 +19,16 @@ public class KnowledgeBaseToolTests
 
     private static JsonElement Input(string json) => JsonDocument.Parse(json).RootElement;
 
+    private async Task<string> ArticleErrorFor(CspKbArticleResult article)
+    {
+        _client.GetArticleAsync(Guid.Empty, TimeSpan.Zero, TestContext.Current.CancellationToken).ReturnsForAnyArgs(article);
+
+        var result = await Article().ExecuteAsync(Input($$"""{"article_id":"{{Id}}"}"""), CancellationToken.None);
+
+        Assert.True(ToolOutput.IsError(result));
+        return result;
+    }
+
     [Fact]
     public async Task Search_WrapsHitsAsUntrustedData_AndRecordsSources()
     {
@@ -89,22 +99,16 @@ public class KnowledgeBaseToolTests
     [Fact]
     public async Task GetArticle_Unavailable_IsTheUnavailableError()
     {
-        _client.GetArticleAsync(Guid.Empty, TimeSpan.Zero, TestContext.Current.CancellationToken).ReturnsForAnyArgs(CspKbArticleResult.Unavailable);
+        var result = await ArticleErrorFor(CspKbArticleResult.Unavailable);
 
-        var result = await Article().ExecuteAsync(Input($$"""{"article_id":"{{Id}}"}"""), CancellationToken.None);
-
-        Assert.True(ToolOutput.IsError(result));
         Assert.Contains("couldn't be checked", result);
     }
 
     [Fact]
     public async Task GetArticle_NotFound_IsAToolError_WithNoSource()
     {
-        _client.GetArticleAsync(Guid.Empty, TimeSpan.Zero, TestContext.Current.CancellationToken).ReturnsForAnyArgs(new CspKbArticleResult(CspKbStatus.NotFound, null));
+        var result = await ArticleErrorFor(new CspKbArticleResult(CspKbStatus.NotFound, null));
 
-        var result = await Article().ExecuteAsync(Input($$"""{"article_id":"{{Id}}"}"""), CancellationToken.None);
-
-        Assert.True(ToolOutput.IsError(result));
         Assert.Contains("No knowledge base article has that id", result);
         Assert.Empty(_sources.Seen);
     }
