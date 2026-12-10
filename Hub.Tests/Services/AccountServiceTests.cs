@@ -1,4 +1,5 @@
 ﻿using System.IdentityModel.Tokens.Jwt;
+using System.Linq.Expressions;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -74,25 +75,15 @@ public class AccountServiceTests : IDisposable
         masterCtx.SaveChanges();
 
         // Mock stored procedures
-        var mockProcs = Substitute.For<IDespatchContextProcedures>();
-        mockProcs.RVW_stpValidateInternetPermissionsAsync(
-                Arg.Any<int?>(), Arg.Any<OutputParameter<int>>(), Arg.Any<CancellationToken>())
-            .Returns([]);
-        mockProcs.NET_stpContact_ResetPasswordAsync(
-                Arg.Any<int?>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
-                Arg.Any<OutputParameter<int>>(), Arg.Any<CancellationToken>())
-            .Returns(1);
-        despatchCtx.Procedures = mockProcs;
-
-        var connectionStringManager = new ConnectionStringManager();
-        var authRepo = new AuthenticationRepository(masterCtx);
-        var tenantService = Substitute.For<ITenantService>();
-        var despatchRepo = new Repository(despatchCtx, tenantService);
+        var repos = AccountTestData.CreateRepositories(masterCtx, despatchCtx, procs =>
+            procs.RVW_stpValidateInternetPermissionsAsync(
+                    Arg.Any<int?>(), Arg.Any<OutputParameter<int>>(), Arg.Any<CancellationToken>())
+                .Returns([]));
 
         httpClient ??= MockHttpMessageHandler.CreateReCaptchaClient();
 
-        var service = new AccountService(connectionStringManager, despatchRepo, authRepo, httpClient,
-            new Hub.Features.ApiKeys.ApiKeyIssuer(despatchCtx, despatchRepo), branchRefresher);
+        var service = new AccountService(repos.ConnectionStringManager, repos.DespatchRepo, repos.AuthRepo, httpClient,
+            new Hub.Features.ApiKeys.ApiKeyIssuer(despatchCtx, repos.DespatchRepo), branchRefresher);
         var http = ControllerTestBase.CreateHttpContext(user ?? ClaimsPrincipalFactory.CreateAnonymous());
 
         return new Harness(service, http, masterCtx, despatchCtx);
@@ -127,6 +118,39 @@ public class AccountServiceTests : IDisposable
 
     private static IAuthenticationService AuthService(HttpContext http) =>
         (IAuthenticationService)http.RequestServices.GetService(typeof(IAuthenticationService))!;
+
+    private static Task AssertSignedInAsync(Harness h, Expression<Predicate<ClaimsPrincipal>> principal) =>
+        AuthService(h.Http).Received(1).SignInAsync(
+            Arg.Any<HttpContext>(),
+            Arg.Any<string>(),
+            Arg.Is(principal),
+            Arg.Any<AuthenticationProperties>());
+
+    private static Task AssertSignedInWithPropertiesAsync(Harness h, Expression<Predicate<AuthenticationProperties>> properties) =>
+        AuthService(h.Http).Received(1).SignInAsync(
+            Arg.Any<HttpContext>(),
+            "Identity.Application",
+            Arg.Any<ClaimsPrincipal>(),
+            Arg.Is(properties));
+
+    private static async Task AssertLoginSignsInAsync(Harness h, string email, string password, Expression<Predicate<ClaimsPrincipal>> principal)
+    {
+        var result = await h.Service.LoginAsync(h.Http, Login(email, password), null);
+
+        Assert.True(result.Succeeded);
+        await AssertSignedInAsync(h, principal);
+    }
+
+    private static Task AssertStaffLoginSignsInAsync(Harness h, Expression<Predicate<ClaimsPrincipal>> principal) =>
+        AssertLoginSignsInAsync(h, "staff@test.com", "TestPassword1!", principal);
+
+    private static async Task AssertStaffLoginRedirectsHomeAsync(Harness h)
+    {
+        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("/", result.RedirectUrl);
+    }
 
     // ---- Login ----
 
@@ -176,10 +200,7 @@ public class AccountServiceTests : IDisposable
     {
         var h = Create();
 
-        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
-
-        Assert.True(result.Succeeded);
-        Assert.Equal("/", result.RedirectUrl);
+        await AssertStaffLoginRedirectsHomeAsync(h);
     }
 
     [Fact]
@@ -224,16 +245,12 @@ public class AccountServiceTests : IDisposable
 
         await h.Service.LoginAsync(h.Http, Login("courier@test.com", "CourierPass1!", courier: true), null);
 
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p =>
+        await AssertSignedInAsync(h, p =>
                 p.HasClaim("IsCourier", "True") &&
                 p.HasClaim("ContactID", "0") &&
                 p.HasClaim("ClientID", "0") &&
                 p.HasClaim("StaffID", "") &&
-                p.HasClaim("Internal", "False")),
-            Arg.Any<AuthenticationProperties>());
+                p.HasClaim("Internal", "False"));
     }
 
     [Fact]
@@ -241,13 +258,7 @@ public class AccountServiceTests : IDisposable
     {
         var h = Create();
 
-        var result = await h.Service.LoginAsync(h.Http, Login("np@test.com", "NpPass1!"), null);
-
-        Assert.True(result.Succeeded);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p =>
+        await AssertLoginSignsInAsync(h, "np@test.com", "NpPass1!", p =>
                 p.HasClaim("IsNetworkPartner", "True") &&
                 p.HasClaim("IsCourier", "False") &&
                 // Data-scope claims: NP contact sits on the NetworkPartner
@@ -257,8 +268,7 @@ public class AccountServiceTests : IDisposable
                 // Unified Permissions §5 — RoleId is a transitional dual-write
                 // of the same value as NpRoleId (NpAdmin = 1 from the factory).
                 p.HasClaim("NpRoleId", "1") &&
-                p.HasClaim("RoleId", "1")),
-            Arg.Any<AuthenticationProperties>());
+                p.HasClaim("RoleId", "1"));
     }
 
     // staff@test.com (contact 3) is moved onto a client of the given type and given branch rows.
@@ -284,14 +294,7 @@ public class AccountServiceTests : IDisposable
         var h = Create();
         await PutStaffContactOnClientTypeAsync(h.DespatchCtx, 4, 2, 1);   // seeded as 2 then 1
 
-        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
-
-        Assert.True(result.Succeeded);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p => p.HasClaim("ClientTypeId", "4") && p.HasClaim("BranchIds", "1,2")),
-            Arg.Any<AuthenticationProperties>());
+        await AssertStaffLoginSignsInAsync(h, p => p.HasClaim("ClientTypeId", "4") && p.HasClaim("BranchIds", "1,2"));
     }
 
     [Fact]
@@ -299,14 +302,7 @@ public class AccountServiceTests : IDisposable
     {
         var h = Create();   // np@test.com has branch rows 1 and 2 in the seed data
 
-        var result = await h.Service.LoginAsync(h.Http, Login("np@test.com", "NpPass1!"), null);
-
-        Assert.True(result.Succeeded);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p => p.HasClaim("IsNetworkPartner", "True") && p.HasClaim("BranchIds", "")),
-            Arg.Any<AuthenticationProperties>());
+        await AssertLoginSignsInAsync(h, "np@test.com", "NpPass1!", p => p.HasClaim("IsNetworkPartner", "True") && p.HasClaim("BranchIds", ""));
     }
 
     [Theory]
@@ -317,14 +313,7 @@ public class AccountServiceTests : IDisposable
         var h = Create();
         await PutStaffContactOnClientTypeAsync(h.DespatchCtx, clientTypeId, 1, 2);
 
-        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
-
-        Assert.True(result.Succeeded);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p => p.HasClaim("ClientTypeId", clientTypeId.ToString()) && p.HasClaim("BranchIds", "")),
-            Arg.Any<AuthenticationProperties>());
+        await AssertStaffLoginSignsInAsync(h, p => p.HasClaim("ClientTypeId", clientTypeId.ToString()) && p.HasClaim("BranchIds", ""));
     }
 
     [Fact]
@@ -336,14 +325,7 @@ public class AccountServiceTests : IDisposable
         h.MasterCtx.Users.Find(1)!.IsNetworkPartner = true;
         await h.MasterCtx.SaveChangesAsync(TestContext.Current.CancellationToken);
 
-        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
-
-        Assert.True(result.Succeeded);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p => p.HasClaim("IsNetworkPartner", "True") && p.HasClaim("ClientTypeId", "4") && p.HasClaim("BranchIds", "1,2")),
-            Arg.Any<AuthenticationProperties>());
+        await AssertStaffLoginSignsInAsync(h, p => p.HasClaim("IsNetworkPartner", "True") && p.HasClaim("ClientTypeId", "4") && p.HasClaim("BranchIds", "1,2"));
     }
 
     [Fact]
@@ -420,14 +402,7 @@ public class AccountServiceTests : IDisposable
         var h = Create();
         await PutStaffContactOnClientTypeAsync(h.DespatchCtx, 1, 3);
 
-        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
-
-        Assert.True(result.Succeeded);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p => p.HasClaim("ClientTypeId", "1") && p.HasClaim("BranchIds", "3")),
-            Arg.Any<AuthenticationProperties>());
+        await AssertStaffLoginSignsInAsync(h, p => p.HasClaim("ClientTypeId", "1") && p.HasClaim("BranchIds", "3"));
     }
 
     [Fact]
@@ -435,14 +410,7 @@ public class AccountServiceTests : IDisposable
     {
         var h = Create();
 
-        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
-
-        Assert.True(result.Succeeded);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p => p.HasClaim("BranchIds", "")),
-            Arg.Any<AuthenticationProperties>());
+        await AssertStaffLoginSignsInAsync(h, p => p.HasClaim("BranchIds", ""));
     }
 
     [Fact]
@@ -450,13 +418,7 @@ public class AccountServiceTests : IDisposable
     {
         var h = Create();
 
-        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
-
-        Assert.True(result.Succeeded);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            Arg.Any<string>(),
-            Arg.Is<ClaimsPrincipal>(p =>
+        await AssertStaffLoginSignsInAsync(h, p =>
                 p.HasClaim("IsNetworkPartner", "False") &&
                 // staff@test.com sits on the Customer client (ClientType 2,
                 // no NpAgentId) — the data-scope claims reflect that.
@@ -464,8 +426,7 @@ public class AccountServiceTests : IDisposable
                 p.HasClaim("NpAgentId", "") &&
                 // Unified Permissions §5 — staff contact has no role; RoleId
                 // dual-writes the same empty value as NpRoleId.
-                p.HasClaim("RoleId", "")),
-            Arg.Any<AuthenticationProperties>());
+                p.HasClaim("RoleId", ""));
     }
 
     [Fact]
@@ -476,11 +437,7 @@ public class AccountServiceTests : IDisposable
 
         await h.Service.LoginAsync(h.Http, model, null);
 
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            "Identity.Application",
-            Arg.Any<ClaimsPrincipal>(),
-            Arg.Is<AuthenticationProperties>(a => a.IsPersistent && a.ExpiresUtc.HasValue && a.AllowRefresh == true));
+        await AssertSignedInWithPropertiesAsync(h, a => a.IsPersistent && a.ExpiresUtc.HasValue && a.AllowRefresh == true);
     }
 
     [Fact]
@@ -490,11 +447,7 @@ public class AccountServiceTests : IDisposable
 
         await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
 
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(),
-            "Identity.Application",
-            Arg.Any<ClaimsPrincipal>(),
-            Arg.Is<AuthenticationProperties>(a => !a.IsPersistent && !a.ExpiresUtc.HasValue));
+        await AssertSignedInWithPropertiesAsync(h, a => !a.IsPersistent && !a.ExpiresUtc.HasValue);
     }
 
     [Fact]
@@ -568,10 +521,7 @@ public class AccountServiceTests : IDisposable
     {
         var h = Create(ClaimsPrincipalFactory.Create(email: "staff@test.com"));
 
-        var result = await h.Service.LoginAsync(h.Http, Login("staff@test.com", "TestPassword1!"), null);
-
-        Assert.True(result.Succeeded);
-        Assert.Equal("/", result.RedirectUrl);
+        await AssertStaffLoginRedirectsHomeAsync(h);
     }
 
     [Fact]
@@ -743,9 +693,7 @@ public class AccountServiceTests : IDisposable
 
         Assert.True(result.Succeeded);
         Assert.Equal("/", result.RedirectUrl);
-        await AuthService(h.Http).Received(1).SignInAsync(
-            Arg.Any<HttpContext>(), "Identity.Application", Arg.Any<ClaimsPrincipal>(),
-            Arg.Is<AuthenticationProperties>(a => !a.IsPersistent));
+        await AssertSignedInWithPropertiesAsync(h, a => !a.IsPersistent);
     }
 
     [Fact]
@@ -756,6 +704,69 @@ public class AccountServiceTests : IDisposable
 
         Assert.True(result.Succeeded);
         Assert.Equal("https://booking.example.com", result.RedirectUrl);
+    }
+
+    private static async Task<AuthResult> CreditCardWithQueryAsync(string query, string tenantUrl = "https://app_name.example.com")
+    {
+        var h = Create();
+        h.Http.Request.QueryString = new QueryString(query);
+        return await CreditCardAsync(h, "staff@test.com", "TestPassword1!", tenantUrl: tenantUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_ForwardsAttributionParamsToBooking()
+    {
+        var result = await CreditCardWithQueryAsync("?gclid=Cj0KCQ_abc-123&_gl=1*abc*_ga*MTIz&gbraid=gb1&wbraid=wb1");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(
+            "https://booking.example.com/?gclid=Cj0KCQ_abc-123&gbraid=gb1&wbraid=wb1&_gl=1*abc*_ga*MTIz",
+            result.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_NoAttributionParams_RedirectIsUnchanged()
+    {
+        var result = await CreditCardWithQueryAsync("?utm_source=google");
+
+        Assert.Equal("https://booking.example.com", result.RedirectUrl);
+    }
+
+    [Theory]
+    [InlineData("?gclid=bad%20value")]
+    [InlineData("?gclid=%3Cscript%3E")]
+    [InlineData("?gclid=a%23b")]
+    [InlineData("?gclid=abc%0A")]
+    [InlineData("?gclid=")]
+    public async Task CreditCard_DropsAttributionValuesThatFailValidation(string query)
+    {
+        var result = await CreditCardWithQueryAsync(query);
+
+        Assert.Equal("https://booking.example.com", result.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_DropsOverLongAttributionValue()
+    {
+        var result = await CreditCardWithQueryAsync("?gclid=" + new string('a', 513));
+
+        Assert.Equal("https://booking.example.com", result.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_AttributionNeverChangesTheHost()
+    {
+        var result = await CreditCardWithQueryAsync("?gclid=a&redirect=https://evil.example&host=evil.example");
+
+        Assert.Equal("https://booking.example.com/?gclid=a", result.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task CreditCard_NoTenantUrl_DoesNotForwardAttribution()
+    {
+        var result = await CreditCardWithQueryAsync("?gclid=a", tenantUrl: string.Empty);
+
+        Assert.Equal("/", result.RedirectUrl);
     }
 
     [Fact]
@@ -1207,11 +1218,7 @@ public class AccountServiceTests : IDisposable
     [Fact]
     public async Task GenerateApiKey_ValidUser_ReturnsApiKey()
     {
-        Environment.SetEnvironmentVariable("JWTSecretKey", "ThisIsASecretKeyForTestingThatMustBeLongEnough123!");
-        Environment.SetEnvironmentVariable("ClaimsKey", Convert.ToBase64String(new byte[32]));
-        Environment.SetEnvironmentVariable("Issuer", "test-issuer");
-        Environment.SetEnvironmentVariable("Audience", "test-audience");
-        try
+        await WithApiKeyEnvironmentAsync(Convert.ToBase64String(new byte[32]), async () =>
         {
             var h = Create(ClaimsPrincipalFactory.Create(email: "staff@test.com"));
 
@@ -1224,30 +1231,31 @@ public class AccountServiceTests : IDisposable
             Assert.Equal("Hub", row.CreatedVia);
             Assert.Equal("self (Hub)", row.CreatedBy);
             Assert.Null(row.RevokedAtUtc);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("JWTSecretKey", null);
-            Environment.SetEnvironmentVariable("ClaimsKey", null);
-            Environment.SetEnvironmentVariable("Issuer", null);
-            Environment.SetEnvironmentVariable("Audience", null);
-        }
+        });
     }
 
     [Fact]
     public async Task GenerateApiKey_CryptoException_ReturnsFailure()
     {
-        Environment.SetEnvironmentVariable("JWTSecretKey", "ThisIsASecretKeyForTestingThatMustBeLongEnough123!");
-        Environment.SetEnvironmentVariable("ClaimsKey", "not-valid-base64!!!");
-        Environment.SetEnvironmentVariable("Issuer", "test-issuer");
-        Environment.SetEnvironmentVariable("Audience", "test-audience");
-        try
+        await WithApiKeyEnvironmentAsync("not-valid-base64!!!", async () =>
         {
             var h = Create(ClaimsPrincipalFactory.Create(email: "staff@test.com"));
 
             var result = await h.Service.GenerateApiKeyAsync(h.Http.User);
 
             Assert.False(result.Success);
+        });
+    }
+
+    private static async Task WithApiKeyEnvironmentAsync(string claimsKey, Func<Task> body)
+    {
+        Environment.SetEnvironmentVariable("JWTSecretKey", "ThisIsASecretKeyForTestingThatMustBeLongEnough123!");
+        Environment.SetEnvironmentVariable("ClaimsKey", claimsKey);
+        Environment.SetEnvironmentVariable("Issuer", "test-issuer");
+        Environment.SetEnvironmentVariable("Audience", "test-audience");
+        try
+        {
+            await body();
         }
         finally
         {

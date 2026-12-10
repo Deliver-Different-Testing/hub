@@ -1,4 +1,5 @@
 using Hub.Interfaces;
+using Hub.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hub.Services;
@@ -22,6 +23,15 @@ public sealed class FeatureResolver(DynamicDespatchDbContext context) : IFeature
     // tile that leads to an empty sidebar.
     private const string LiveReleaseStatus = "Live";
 
+    // The release and client-visibility gates, shared by the per-type and DF Admin queries.
+    private IQueryable<LiveFeature> LiveFeatures(IQueryable<ClientTypeFeature> grants) =>
+        grants.Join(context.Features.AsNoTracking()
+                       .Where(f => f.ClientVisible && f.ReleaseStatus == LiveReleaseStatus),
+                    ctf => ctf.FeatureKey, f => f.FeatureKey,
+                    (ctf, f) => new LiveFeature(f.FeatureKey, f.AvailableCountries));
+
+    private sealed record LiveFeature(string FeatureKey, string? AvailableCountries);
+
     // DF ADMIN CEILING (Steve decision note 2026-09-01, step 3). Effective
     // visibility is Visible AND Grantable: Visible is what the tenant granted
     // in Tile Access, Grantable is whether DF Admin allowed them to. Enforced
@@ -39,13 +49,9 @@ public sealed class FeatureResolver(DynamicDespatchDbContext context) : IFeature
     {
         var effectiveId = clientTypeId ?? NullClientTypeFallback;
 
-        var rows = await context.ClientTypeFeatures
-            .AsNoTracking()
-            .Where(ctf => ctf.ClientTypeId == effectiveId && ctf.Visible && ctf.Grantable)
-            .Join(context.Features.AsNoTracking()
-                     .Where(f => f.ClientVisible && f.ReleaseStatus == LiveReleaseStatus),
-                  ctf => ctf.FeatureKey, f => f.FeatureKey,
-                  (ctf, f) => new { f.FeatureKey, f.AvailableCountries })
+        var rows = await LiveFeatures(
+                context.ClientTypeFeatures.AsNoTracking()
+                    .Where(ctf => ctf.ClientTypeId == effectiveId && ctf.Visible && ctf.Grantable))
             .ToListAsync();
 
         return ApplyCountryScope(rows.Select(r => (r.FeatureKey, (string?)r.AvailableCountries)), countryCode);
@@ -119,13 +125,9 @@ public sealed class FeatureResolver(DynamicDespatchDbContext context) : IFeature
         // as it would anyone else. If previewing unreleased features is wanted,
         // it should be an explicit opt-in rather than a side effect of a
         // missing join.
-        var rows = await context.ClientTypeFeatures
-            .AsNoTracking()
-            .Where(ctf => ctf.Visible && ctf.Grantable)
-            .Join(context.Features.AsNoTracking()
-                     .Where(f => f.ClientVisible && f.ReleaseStatus == LiveReleaseStatus),
-                  ctf => ctf.FeatureKey, f => f.FeatureKey,
-                  (ctf, f) => new { f.FeatureKey, f.AvailableCountries })
+        var rows = await LiveFeatures(
+                context.ClientTypeFeatures.AsNoTracking()
+                    .Where(ctf => ctf.Visible && ctf.Grantable))
             .Distinct()
             .ToListAsync();
 

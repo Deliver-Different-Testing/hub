@@ -7,10 +7,9 @@ using NSubstitute;
 namespace Hub.Tests.Features.AgentAccess.Grants;
 
 [Collection("PartnerDirectoryApiKey")]
-public class AgentAccessGrantsApiControllerTests : IDisposable
+public class AgentAccessGrantsApiControllerTests : PartnerApiKeyTestBase
 {
     private const string Key = "shared-key";
-    private readonly string? _original = Environment.GetEnvironmentVariable("PartnerDirectoryApiKey");
     private readonly IAgentGrantAdmin _admin = Substitute.For<IAgentGrantAdmin>();
     private readonly IAgentGrantStore _store = Substitute.For<IAgentGrantStore>();
     private readonly IAuthenticationRepository _master = Substitute.For<IAuthenticationRepository>();
@@ -21,14 +20,6 @@ public class AgentAccessGrantsApiControllerTests : IDisposable
         Environment.SetEnvironmentVariable("PartnerDirectoryApiKey", Key);
         _sut = new AgentAccessGrantsApiController(_admin, _store, _master);
     }
-
-    public void Dispose()
-    {
-        Environment.SetEnvironmentVariable("PartnerDirectoryApiKey", _original);
-        GC.SuppressFinalize(this);
-    }
-
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
     [InlineData(null)]
@@ -124,7 +115,7 @@ public class AgentAccessGrantsApiControllerTests : IDisposable
 
         var result = Assert.IsType<OkObjectResult>(await _sut.Unnotified(12, Key, Ct));
 
-        var notices = Assert.IsAssignableFrom<List<AgentConnectionNotice>>(result.Value);
+        var notices = Assert.IsType<List<AgentConnectionNotice>>(result.Value, exactMatch: false);
         Assert.Equal(["staff@urgent.test", null, null], notices.Select(n => n.Email).ToArray());
         Assert.Equal(["g1", "g2", "g3"], notices.Select(n => n.Id).ToArray());
     }

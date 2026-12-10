@@ -1,26 +1,16 @@
 using Hub.Repositories;
 using Hub.Services;
 using Hub.Tests.Helpers;
-using Microsoft.AspNetCore.Hosting;
-using NSubstitute;
 
 namespace Hub.Tests.Services;
 
 public class TenantServiceTests
 {
-    private readonly IWebHostEnvironment _mockHostEnv;
-
-    public TenantServiceTests()
-    {
-        _mockHostEnv = Substitute.For<IWebHostEnvironment>();
-        _mockHostEnv.WebRootPath.Returns(Path.GetTempPath());
-    }
-
     private (TenantService service, AuthenticationRepository authRepo) CreateService()
     {
         var context = TestMasterContextFactory.CreateWithSeedData();
         var authRepo = new AuthenticationRepository(context);
-        var service = new TenantService(authRepo, _mockHostEnv);
+        var service = new TenantService(authRepo);
         return (service, authRepo);
     }
 
@@ -42,59 +32,6 @@ public class TenantServiceTests
         var tenants = await service.GetTenantsForUserAsync(999);
 
         Assert.Empty(tenants);
-    }
-
-    [Fact]
-    public void GetTenantLogoPath_LogoExists_ReturnsTenantPath()
-    {
-        // Create a temp logo file
-        var logoDir = Path.Combine(Path.GetTempPath(), "images");
-        Directory.CreateDirectory(logoDir);
-        var logoPath = Path.Combine(logoDir, "testLogo.png");
-        File.WriteAllText(logoPath, "fake logo");
-
-        try
-        {
-            var service = CreateService().service;
-
-            var result = service.GetTenantLogoPath("test");
-
-            Assert.Equal("~/images/testLogo.png", result);
-        }
-        finally
-        {
-            File.Delete(logoPath);
-        }
-    }
-
-    [Fact]
-    public void GetTenantLogoPath_LogoNotExists_ReturnsDefault()
-    {
-        var service = CreateService().service;
-
-        var result = service.GetTenantLogoPath("nonexistent");
-
-        Assert.Equal("~/images/DFRNT_HorizLogo_RGB.png", result);
-    }
-
-    [Fact]
-    public void GetTenantLogoPath_NullCode_ReturnsDefault()
-    {
-        var service = CreateService().service;
-
-        var result = service.GetTenantLogoPath(null!);
-
-        Assert.Equal("~/images/DFRNT_HorizLogo_RGB.png", result);
-    }
-
-    [Fact]
-    public void GetTenantLogoPath_EmptyCode_ReturnsDefault()
-    {
-        var service = CreateService().service;
-
-        var result = service.GetTenantLogoPath(string.Empty);
-
-        Assert.Equal("~/images/DFRNT_HorizLogo_RGB.png", result);
     }
 
     [Fact]

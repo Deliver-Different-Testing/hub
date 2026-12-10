@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Hub.Interfaces;
 using Hub.Models.Master;
 using Hub.ViewModels;
@@ -7,22 +8,46 @@ namespace Hub.Services;
 
 public sealed class PartnerDirectoryService(MasterContext context) : IPartnerDirectoryService
 {
+    private static readonly Expression<Func<IntMgrPartnerDirectoryListing, PartnerDirectoryListingResponse>> ListingProjection =
+        l => new PartnerDirectoryListingResponse
+        {
+            TenantId = l.TenantId,
+            TenantName = l.Tenant.Name,
+            BaseUrl = l.BaseUrl,
+            Description = l.Description,
+            Region = l.Region,
+            IsActive = l.IsActive,
+            CreatedAtUtc = l.CreatedAtUtc,
+            UpdatedAtUtc = l.UpdatedAtUtc
+        };
+
+    private static readonly Expression<Func<IntMgrPartnerDirectoryLinkRequest, LinkRequestResponse>> LinkRequestProjection =
+        r => new LinkRequestResponse
+        {
+            Id = r.Id,
+            RequestingTenantId = r.RequestingTenantId,
+            RequestingTenantName = r.RequestingTenant.Name,
+            TargetTenantId = r.TargetTenantId,
+            TargetTenantName = r.TargetTenant.Name,
+            Status = r.Status,
+            Message = r.Message,
+            DeclineReason = r.DeclineReason,
+            CreatedAtUtc = r.CreatedAtUtc,
+            UpdatedAtUtc = r.UpdatedAtUtc
+        };
+
+    private Task<LinkRequestResponse?> FindLinkRequestAsync(int requestId) =>
+        context.IntMgrPartnerDirectoryLinkRequests
+            .Where(r => r.Id == requestId)
+            .Select(LinkRequestProjection)
+            .FirstOrDefaultAsync();
+
     public async Task<IReadOnlyList<PartnerDirectoryListingResponse>> GetActiveListingsAsync(
         int? viewingTenantId = null)
     {
         var listings = await context.IntMgrPartnerDirectoryListings
             .Where(l => l.IsActive)
-            .Select(t => new PartnerDirectoryListingResponse
-            {
-                TenantId = t.TenantId,
-                TenantName = t.Tenant.Name,
-                BaseUrl = t.BaseUrl,
-                Description = t.Description,
-                Region = t.Region,
-                IsActive = t.IsActive,
-                CreatedAtUtc = t.CreatedAtUtc,
-                UpdatedAtUtc = t.UpdatedAtUtc
-            })
+            .Select(ListingProjection)
             .ToListAsync();
 
         if (viewingTenantId is not { } tenantId)
@@ -56,17 +81,7 @@ public sealed class PartnerDirectoryService(MasterContext context) : IPartnerDir
     public async Task<PartnerDirectoryListingResponse?> GetListingAsync(int tenantId) =>
         await context.IntMgrPartnerDirectoryListings
             .Where(l => l.TenantId == tenantId)
-            .Select(l => new PartnerDirectoryListingResponse
-            {
-                TenantId = l.TenantId,
-                TenantName = l.Tenant.Name,
-                BaseUrl = l.BaseUrl,
-                Description = l.Description,
-                Region = l.Region,
-                IsActive = l.IsActive,
-                CreatedAtUtc = l.CreatedAtUtc,
-                UpdatedAtUtc = l.UpdatedAtUtc
-            })
+            .Select(ListingProjection)
             .FirstOrDefaultAsync();
 
     public async Task<PartnerDirectoryListingResponse?> AddListingAsync(PartnerDirectoryListingRequest request)
@@ -132,20 +147,7 @@ public sealed class PartnerDirectoryService(MasterContext context) : IPartnerDir
             return null;
         }
 
-        return await context.IntMgrPartnerDirectoryListings
-            .Where(l => l.TenantId == tenantId)
-            .Select(l => new PartnerDirectoryListingResponse
-            {
-                TenantId = l.TenantId,
-                TenantName = l.Tenant.Name,
-                BaseUrl = l.BaseUrl,
-                Description = l.Description,
-                Region = l.Region,
-                IsActive = l.IsActive,
-                CreatedAtUtc = l.CreatedAtUtc,
-                UpdatedAtUtc = l.UpdatedAtUtc
-            })
-            .FirstOrDefaultAsync();
+        return await GetListingAsync(tenantId);
     }
 
     public async Task<bool> RemoveListingAsync(int tenantId)
@@ -229,19 +231,7 @@ public sealed class PartnerDirectoryService(MasterContext context) : IPartnerDir
     public async Task<IReadOnlyList<LinkRequestResponse>> GetLinkRequestsAsync(int tenantId) =>
         await context.IntMgrPartnerDirectoryLinkRequests
             .Where(r => r.RequestingTenantId == tenantId || r.TargetTenantId == tenantId)
-            .Select(r => new LinkRequestResponse
-            {
-                Id = r.Id,
-                RequestingTenantId = r.RequestingTenantId,
-                RequestingTenantName = r.RequestingTenant.Name,
-                TargetTenantId = r.TargetTenantId,
-                TargetTenantName = r.TargetTenant.Name,
-                Status = r.Status,
-                Message = r.Message,
-                DeclineReason = r.DeclineReason,
-                CreatedAtUtc = r.CreatedAtUtc,
-                UpdatedAtUtc = r.UpdatedAtUtc
-            })
+            .Select(LinkRequestProjection)
             .ToListAsync();
 
     public async Task<LinkRequestResponse?> AcceptLinkRequestAsync(int requestId)
@@ -258,22 +248,7 @@ public sealed class PartnerDirectoryService(MasterContext context) : IPartnerDir
             return null;
         }
 
-        return await context.IntMgrPartnerDirectoryLinkRequests
-            .Where(r => r.Id == requestId)
-            .Select(r => new LinkRequestResponse
-            {
-                Id = r.Id,
-                RequestingTenantId = r.RequestingTenantId,
-                RequestingTenantName = r.RequestingTenant.Name,
-                TargetTenantId = r.TargetTenantId,
-                TargetTenantName = r.TargetTenant.Name,
-                Status = r.Status,
-                Message = r.Message,
-                DeclineReason = r.DeclineReason,
-                CreatedAtUtc = r.CreatedAtUtc,
-                UpdatedAtUtc = r.UpdatedAtUtc
-            })
-            .FirstOrDefaultAsync();
+        return await FindLinkRequestAsync(requestId);
     }
 
     public async Task<LinkRequestResponse?> DeclineLinkRequestAsync(int requestId, string? reason)
@@ -291,22 +266,7 @@ public sealed class PartnerDirectoryService(MasterContext context) : IPartnerDir
             return null;
         }
 
-        return await context.IntMgrPartnerDirectoryLinkRequests
-            .Where(r => r.Id == requestId)
-            .Select(r => new LinkRequestResponse
-            {
-                Id = r.Id,
-                RequestingTenantId = r.RequestingTenantId,
-                RequestingTenantName = r.RequestingTenant.Name,
-                TargetTenantId = r.TargetTenantId,
-                TargetTenantName = r.TargetTenant.Name,
-                Status = r.Status,
-                Message = r.Message,
-                DeclineReason = r.DeclineReason,
-                CreatedAtUtc = r.CreatedAtUtc,
-                UpdatedAtUtc = r.UpdatedAtUtc
-            })
-            .FirstOrDefaultAsync();
+        return await FindLinkRequestAsync(requestId);
     }
 
     public async Task<LinkRequestResponse?> ClearLinkRequestAsync(int requestId, string? reason)
@@ -324,21 +284,6 @@ public sealed class PartnerDirectoryService(MasterContext context) : IPartnerDir
             return null;
         }
 
-        return await context.IntMgrPartnerDirectoryLinkRequests
-            .Where(r => r.Id == requestId)
-            .Select(r => new LinkRequestResponse
-            {
-                Id = r.Id,
-                RequestingTenantId = r.RequestingTenantId,
-                RequestingTenantName = r.RequestingTenant.Name,
-                TargetTenantId = r.TargetTenantId,
-                TargetTenantName = r.TargetTenant.Name,
-                Status = r.Status,
-                Message = r.Message,
-                DeclineReason = r.DeclineReason,
-                CreatedAtUtc = r.CreatedAtUtc,
-                UpdatedAtUtc = r.UpdatedAtUtc
-            })
-            .FirstOrDefaultAsync();
+        return await FindLinkRequestAsync(requestId);
     }
 }

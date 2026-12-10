@@ -350,27 +350,17 @@ public class AgentAccessKeyBootstrapTests
     [Fact]
     public void Hand_made_keys_load_and_nothing_is_written()
     {
-        var source = Store(AgentAccessKeyLoaderTests.Parameters(AgentAccessKeyLoaderTests.Pem(), AgentAccessKeyLoaderTests.Pem()));
-
-        var result = AgentAccessKeyBootstrap.Resolve(Settings(source));
-
-        Assert.True(result.State.Persistent);
-        source.DidNotReceive().CreateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        AssertLoadsWithoutWriting(Store(AgentAccessKeyLoaderTests.Parameters(AgentAccessKeyLoaderTests.Pem(), AgentAccessKeyLoaderTests.Pem())));
     }
 
     [Fact]
     public void Created_keys_already_in_ssm_load_and_nothing_is_written()
     {
-        var source = Store(new Dictionary<string, string>
+        AssertLoadsWithoutWriting(Store(new Dictionary<string, string>
         {
             ["signing/20261105010203-0a1b2c3d"] = AgentAccessKeyLoaderTests.Pem(),
             ["encryption/20261105010203-4e5f6a7b"] = AgentAccessKeyLoaderTests.Pem()
-        });
-
-        var result = AgentAccessKeyBootstrap.Resolve(Settings(source));
-
-        Assert.True(result.State.Persistent);
-        source.DidNotReceive().CreateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        }));
     }
 
     [Fact]
@@ -396,7 +386,7 @@ public class AgentAccessKeyBootstrapTests
 
         Assert.False(result.State.Persistent);
         Assert.Contains("2048", result.State.Reason);
-        source.DidNotReceive().CreateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        AssertNothingWritten(source);
     }
 
     [Fact]
@@ -417,7 +407,7 @@ public class AgentAccessKeyBootstrapTests
 
         Assert.True(result.State.Persistent, result.State.Reason);
         Assert.Equal(AgentAccessKeyLoaderTests.KidOf(otherSigning), result.State.SigningKeyId);
-        source.Received(1).CreateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        AssertWriteAttempts(source, 1);
     }
 
     [Fact]
@@ -482,7 +472,7 @@ public class AgentAccessKeyBootstrapTests
         Assert.True(result.State.Transient);
         Assert.Null(result.Keys);
         // Three writes in each of the two attempts.
-        source.Received(6).CreateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        AssertWriteAttempts(source, 6);
     }
 
     [Fact]
@@ -497,7 +487,7 @@ public class AgentAccessKeyBootstrapTests
         Assert.False(result.State.Persistent);
         Assert.DoesNotContain("secret-detail", result.State.Reason);
         Assert.DoesNotContain(Prefix, result.State.Reason);
-        source.Received(1).CreateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        AssertWriteAttempts(source, 1);
     }
 
     [Fact]
@@ -623,6 +613,20 @@ public class AgentAccessKeyBootstrapTests
             });
         return source;
     }
+
+    private static void AssertLoadsWithoutWriting(IAgentAccessKeySource source)
+    {
+        var result = AgentAccessKeyBootstrap.Resolve(Settings(source));
+
+        Assert.True(result.State.Persistent);
+        AssertNothingWritten(source);
+    }
+
+    private static void AssertNothingWritten(IAgentAccessKeySource source) =>
+        source.DidNotReceive().CreateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+    private static void AssertWriteAttempts(IAgentAccessKeySource source, int times) =>
+        source.Received(times).CreateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
 
     private static AgentAccessOAuthSettings Settings(IAgentAccessKeySource source, string? prefix = Prefix, string? issuer = Issuer) =>
         new(prefix, issuer, source, KeyWriteSettle: TimeSpan.Zero, LoadAttempts: 2, LoadRetryDelay: TimeSpan.Zero);

@@ -1,5 +1,5 @@
 using Hub.Interfaces;
-using Hub.Models;
+using Hub.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hub.Features.AgentAccess.Capabilities;
@@ -206,30 +206,9 @@ public sealed class AgentCapabilityResolver(
         if (contactId <= 0) return [];
         if (_roleIds.TryGetValue(contactId, out var cached)) return cached;
 
-        var ids = await LoadRoleIdsAsync(contactId, cancellationToken);
+        var ids = await context.LoadRoleIdsAsync(contactId, cancellationToken);
         _roleIds[contactId] = ids;
         return ids;
-    }
-
-    private async Task<List<int>> LoadRoleIdsAsync(int contactId, CancellationToken cancellationToken)
-    {
-        var stacked = await context.TblContactContactRoles.AsNoTracking()
-            .Where(j => j.ClientContactId == contactId)
-            .Join(context.TblContactRoles.AsNoTracking().Where(r => r.IsActive),
-                j => j.ContactRoleId, r => r.ContactRoleId, (j, r) => r.ContactRoleId)
-            .Distinct()
-            .ToListAsync(cancellationToken);
-        if (stacked.Count > 0) return stacked;
-
-        var single = await context.TucClientContacts.AsNoTracking()
-            .Where(c => c.UcctId == contactId)
-            .Select(c => c.ContactRoleId)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (single is not { } roleId || roleId <= 0) return [];
-
-        return await context.TblContactRoles.AsNoTracking().AnyAsync(r => r.ContactRoleId == roleId && r.IsActive, cancellationToken)
-            ? [roleId]
-            : [];
     }
 
     private async Task<Dictionary<string, string>> ParentsAsync(CancellationToken cancellationToken) =>

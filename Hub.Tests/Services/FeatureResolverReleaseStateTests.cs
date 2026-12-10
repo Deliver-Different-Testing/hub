@@ -2,6 +2,7 @@ using Hub.Models;
 using Hub.Services;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
+using static Hub.Tests.Helpers.FeatureResolverTestData;
 
 namespace Hub.Tests.Services;
 
@@ -62,39 +63,8 @@ public class FeatureResolverReleaseStateTests
 
     private static void Seed(DynamicDespatchDbContext ctx)
     {
-        Add(ctx, Live, clientVisible: true, status: "Live");
-        Add(ctx, Draft, clientVisible: false, status: "Draft");
-        Add(ctx, LiveButKilled, clientVisible: false, status: "Live");
-    }
-
-    private static void Add(
-        DynamicDespatchDbContext ctx, string key, bool clientVisible, string status)
-    {
-        ctx.Features.Add(new Feature
-        {
-            FeatureKey = key,
-            DisplayName = key,
-            Description = "test",
-            Category = "HubTile",
-            ClientVisible = clientVisible,
-            ReleaseStatus = status
-        });
-
-        ctx.ClientTypeFeatures.Add(new ClientTypeFeature
-        {
-            ClientTypeId = TenantType,
-            FeatureKey = key,
-            Visible = true
-        });
-    }
-
-    private static DynamicDespatchDbContext NewContext(string name)
-    {
-        var options = new DbContextOptionsBuilder<DespatchContext>()
-            .UseInMemoryDatabase(name)
-            .Options;
-
-        // Never consulted: OnConfiguring short-circuits when options are already set.
-        return new DynamicDespatchDbContext(options, Substitute.For<IConnectionStringManager>());
+        AddFeature(ctx, Live, TenantType, clientVisible: true, status: "Live");
+        AddFeature(ctx, Draft, TenantType, clientVisible: false, status: "Draft");
+        AddFeature(ctx, LiveButKilled, TenantType, clientVisible: false, status: "Live");
     }
 }

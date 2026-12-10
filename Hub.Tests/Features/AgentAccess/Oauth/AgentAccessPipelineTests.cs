@@ -178,33 +178,7 @@ public class AgentAccessPipelineTests
     private static Task<WebApplication> StartAsync(bool gateOpen, AgentAccessOAuthSettings? settings = null) =>
         StartAsync(gateOpen ? AgentAccessReason.Enabled : AgentAccessReason.Error, settings);
 
-    private static async Task<WebApplication> StartAsync(
-        AgentAccessReason reason, AgentAccessOAuthSettings? settings = null, bool tenantKnown = true, bool behindIngress = false)
-    {
-        var gate = Substitute.For<IAgentAccessGate>();
-        gate.EvaluateAsync(Arg.Any<CancellationToken>())
-            .Returns(new AgentAccessDecision(reason == AgentAccessReason.Enabled, reason));
-        var tenants = Substitute.For<IAgentAccessTenantResolver>();
-        tenants.ResolveAsync(Arg.Any<CancellationToken>())
-            .Returns(tenantKnown ? new AgentAccessTenant(12, "urgent", "Urgent Couriers") : null);
-
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(gate);
-        builder.Services.AddSingleton(tenants);
-        builder.Services.AddAuthentication("Cookies").AddCookie("Cookies");
-        builder.Services.AddAuthorization();
-        builder.Services.AddAgentAccessOAuth("Server=unused;Database=unused;", settings);
-
-        var app = builder.Build();
-        if (behindIngress) app.UseIngressForwardedHeaders();
-        app.UseRouting();
-        app.UseAgentAccessEndpointGate();
-        app.UseAuthentication();
-        app.UseAuthorization();
-        app.MapGet("/ping", () => "pong");
-
-        await app.StartAsync();
-        return app;
-    }
+    private static Task<WebApplication> StartAsync(
+        AgentAccessReason reason, AgentAccessOAuthSettings? settings = null, bool tenantKnown = true, bool behindIngress = false) =>
+        OauthPipelineTestHelpers.StartAsync(reason, settings, tenantKnown, behindIngress);
 }

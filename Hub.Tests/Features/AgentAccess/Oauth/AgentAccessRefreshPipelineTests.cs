@@ -241,14 +241,7 @@ public partial class AgentAccessAuthorizePipelineTests
     {
         var (app, tokens, _) = await ConnectedAsync();
         await using var _ = app;
-        using (var scope = app.Services.CreateScope())
-        {
-            var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>();
-            await foreach (var authorization in manager.ListAsync(null, null, Ct))
-            {
-                await manager.TryRevokeAsync(authorization, Ct);
-            }
-        }
+        await OauthPipelineTestHelpers.RevokeAllAuthorizationsAsync(app, Ct);
 
         await AssertInvalidGrant(await Refresh(app, tokens.Refresh));
     }

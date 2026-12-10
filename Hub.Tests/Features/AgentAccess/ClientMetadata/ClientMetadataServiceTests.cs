@@ -36,16 +36,7 @@ public class ClientMetadataServiceTests
         public Rig(params string[] allowedHosts)
         {
             Options = ClientMetadataOptions.Create(allowedHosts.Length == 0 ? ["claude.ai"] : allowedHosts);
-            var services = new ServiceCollection();
-            services.AddLogging();
-            var name = Guid.NewGuid().ToString("N");
-            services.AddDbContext<AgentAccessOpenIddictDbContext>(o =>
-            {
-                o.UseInMemoryDatabase(name);
-                o.UseOpenIddict<Guid>();
-            });
-            services.AddOpenIddict().AddCore(c => c.UseEntityFrameworkCore().UseDbContext<AgentAccessOpenIddictDbContext>().ReplaceDefaultEntities<Guid>());
-            Provider = services.BuildServiceProvider();
+            Provider = AgentAccessTestHelpers.BuildOpenIddictProvider();
             Respond(Doc());
         }
 

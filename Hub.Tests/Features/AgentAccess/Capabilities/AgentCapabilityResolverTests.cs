@@ -2,6 +2,7 @@ using Hub.Features.AgentAccess.Capabilities;
 using Hub.Interfaces;
 using Hub.Models;
 using Hub.Services;
+using Hub.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 
@@ -39,10 +40,7 @@ public partial class AgentCapabilityResolverTests
     public async Task Connect_alone_allows_only_connect()
     {
         await using var ctx = NewContext(nameof(Connect_alone_allows_only_connect));
-        Seed(ctx, roles: [RoleA]);
-        DenyAllVerbs(ctx, RoleA);
-        Set(ctx, RoleA, AgentCapabilities.Connect, 1);
-        await ctx.SaveChangesAsync(Ct);
+        await SeedConnectOnly(ctx, roles: [RoleA]);
 
         Assert.Equal([AgentCapabilities.Connect], await Resolve(ctx));
     }
@@ -237,10 +235,7 @@ public partial class AgentCapabilityResolverTests
     public async Task The_legacy_single_role_is_used_when_the_contact_has_no_stacked_roles()
     {
         await using var ctx = NewContext(nameof(The_legacy_single_role_is_used_when_the_contact_has_no_stacked_roles));
-        Seed(ctx, roles: [], legacyRole: RoleA);
-        DenyAllVerbs(ctx, RoleA);
-        Set(ctx, RoleA, AgentCapabilities.Connect, 1);
-        await ctx.SaveChangesAsync(Ct);
+        await SeedConnectOnly(ctx, roles: [], legacyRole: RoleA);
 
         Assert.Equal([AgentCapabilities.Connect], await Resolve(ctx));
     }
@@ -283,6 +278,14 @@ public partial class AgentCapabilityResolverTests
             .ResolveDetailedAsync(new AgentCapabilitySubject(ContactId, ClientId, Internal: true, CountryCode: "NZ"), Ct);
     }
 
+    private static async Task SeedConnectOnly(DynamicDespatchDbContext ctx, int[] roles, int? legacyRole = null)
+    {
+        Seed(ctx, roles, legacyRole: legacyRole);
+        DenyAllVerbs(ctx, RoleA);
+        Set(ctx, RoleA, AgentCapabilities.Connect, 1);
+        await ctx.SaveChangesAsync(Ct);
+    }
+
     private static void GrantAllVerbs(DynamicDespatchDbContext ctx, int roleId)
     {
         foreach (var verb in AgentCapabilities.All) Set(ctx, roleId, verb, 1);
@@ -323,23 +326,7 @@ public partial class AgentCapabilityResolverTests
             ctx.Features.Add(NewFeature(screen, "RolePermission", DespatchWeb));
         }
 
-        foreach (var roleId in new[] { RoleA, RoleB })
-        {
-            ctx.TblContactRoles.Add(new TblContactRole { ContactRoleId = roleId, IsActive = !(inactive ?? []).Contains(roleId) });
-        }
-
-        foreach (var roleId in roles)
-        {
-            ctx.TblContactContactRoles.Add(new TblContactContactRole { ClientContactId = ContactId, ContactRoleId = roleId });
-        }
-
-        ctx.TucClientContacts.Add(new TucClientContact
-        {
-            UcctId = ContactId,
-            UcctClientId = ClientId,
-            ContactRoleId = legacyRole,
-            CreatedBy = Stub, LastModifiedBy = Stub
-        });
+        DespatchTestContext.AddContactWithRoles(ctx, ContactId, ClientId, [RoleA, RoleB], roles, inactive, legacyRole);
 
         ctx.TucClients.Add(new TucClient
         {
@@ -355,14 +342,5 @@ public partial class AgentCapabilityResolverTests
     private static Feature NewFeature(string key, string category, string? parent)
         => new() { FeatureKey = key, DisplayName = key, Description = Stub, Category = category, ParentKey = parent };
 
-    private static DynamicDespatchDbContext NewContext(string name)
-    {
-        var options = new DbContextOptionsBuilder<DespatchContext>()
-            .UseInMemoryDatabase(name)
-            .ConfigureWarnings(w => w.Ignore(
-                Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
-
-        return new DynamicDespatchDbContext(options, Substitute.For<IConnectionStringManager>());
-    }
+    private static DynamicDespatchDbContext NewContext(string name) => DespatchTestContext.NewDynamicContext(name);
 }

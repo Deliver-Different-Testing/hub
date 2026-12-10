@@ -25,6 +25,24 @@ const renderValid = async () => {
   return view;
 };
 
+const captureResetPosts = () => {
+  const posts: unknown[] = [];
+  server.use(antiforgeryHandler(), http.post('/api/auth/reset-password', async ({ request }) => {
+    posts.push(await request.json());
+    return HttpResponse.json({ redirectUrl: '/' });
+  }));
+  return posts;
+};
+
+type User = ReturnType<typeof userEvent.setup>;
+
+const typePasswords = async (user: User, password: string, confirm = password) => {
+  await user.type(screen.getByLabelText(/^New password/), password);
+  await user.type(screen.getByLabelText(/^Confirm password/), confirm);
+};
+
+const clickReset = (user: User) => user.click(screen.getByRole('button', { name: 'Reset password' }));
+
 describe('ResetPasswordPage', () => {
   it('validates the code and greets the account by email', async () => {
     await renderValid();
@@ -79,55 +97,39 @@ describe('ResetPasswordPage', () => {
   it('flags a confirm password that does not match', async () => {
     const user = userEvent.setup();
     await renderValid();
-    await user.type(screen.getByLabelText(/^New password/), STRONG);
-    await user.type(screen.getByLabelText(/^Confirm password/), 'different');
+    await typePasswords(user, STRONG, 'different');
     expect(screen.getByText("Passwords don't match")).toBeInTheDocument();
   });
 
   it('does not submit a weak or empty password', async () => {
-    const posts: unknown[] = [];
-    server.use(antiforgeryHandler(), http.post('/api/auth/reset-password', async ({ request }) => {
-      posts.push(await request.json());
-      return HttpResponse.json({ redirectUrl: '/' });
-    }));
+    const posts = captureResetPosts();
     const user = userEvent.setup();
     await renderValid();
     await user.click(screen.getByRole('button', { name: 'Reset password' }));
     expect(screen.getByText('Enter a new password.')).toBeInTheDocument();
     expect(screen.getByText('Confirm your new password.')).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText(/^New password/), WEAK_BUT_COMPLIANT);
-    await user.type(screen.getByLabelText(/^Confirm password/), WEAK_BUT_COMPLIANT);
-    await user.click(screen.getByRole('button', { name: 'Reset password' }));
+    await typePasswords(user, WEAK_BUT_COMPLIANT);
+    await clickReset(user);
     expect(await screen.findByText(WEAK_PASSWORD_MESSAGE)).toBeInTheDocument();
     expect(posts).toHaveLength(0);
   });
 
   it('does not submit a password that fails the composition rule or mismatches', async () => {
-    const posts: unknown[] = [];
-    server.use(antiforgeryHandler(), http.post('/api/auth/reset-password', async ({ request }) => {
-      posts.push(await request.json());
-      return HttpResponse.json({ redirectUrl: '/' });
-    }));
+    const posts = captureResetPosts();
     const user = userEvent.setup();
     await renderValid();
-    await user.type(screen.getByLabelText(/^New password/), 'abc');
-    await user.type(screen.getByLabelText(/^Confirm password/), 'abc');
-    await user.click(screen.getByRole('button', { name: 'Reset password' }));
+    await typePasswords(user, 'abc');
+    await clickReset(user);
     expect(posts).toHaveLength(0);
   });
 
   it('posts a strong matching password and signs in via the returned redirectUrl', async () => {
-    const posts: unknown[] = [];
-    server.use(antiforgeryHandler(), http.post('/api/auth/reset-password', async ({ request }) => {
-      posts.push(await request.json());
-      return HttpResponse.json({ redirectUrl: '/' });
-    }));
+    const posts = captureResetPosts();
     const user = userEvent.setup();
     await renderValid();
-    await user.type(screen.getByLabelText(/^New password/), STRONG);
-    await user.type(screen.getByLabelText(/^Confirm password/), STRONG);
-    await user.click(screen.getByRole('button', { name: 'Reset password' }));
+    await typePasswords(user, STRONG);
+    await clickReset(user);
 
     await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('/'));
     expect(posts).toEqual([{ code: 'CODE123', password: STRONG, confirmPassword: STRONG }]);
@@ -140,9 +142,8 @@ describe('ResetPasswordPage', () => {
       HttpResponse.json({ error: 'Reset failed' }, { status: 400 })));
     const user = userEvent.setup();
     await renderValid();
-    await user.type(screen.getByLabelText(/^New password/), STRONG);
-    await user.type(screen.getByLabelText(/^Confirm password/), STRONG);
-    await user.click(screen.getByRole('button', { name: 'Reset password' }));
+    await typePasswords(user, STRONG);
+    await clickReset(user);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Reset failed');
     expect(screen.getByRole('button', { name: 'Reset password' })).toBeEnabled();

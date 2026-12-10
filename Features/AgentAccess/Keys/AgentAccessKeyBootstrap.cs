@@ -279,8 +279,7 @@ public static class AgentAccessKeyBootstrap
 
     // Another pod writing at the same moment, or SSM pushing back; worth a re-read and another go.
     private static bool IsContention(Exception ex) =>
-        ex is ParameterAlreadyExistsException or TooManyUpdatesException
-        || ex is AmazonServiceException { ErrorCode: "ThrottlingException" };
+        ex is ParameterAlreadyExistsException or TooManyUpdatesException or AmazonServiceException { ErrorCode: "ThrottlingException" };
 
     // Transient only with a valid issuer: without one, keys read later could still never open the gate.
     private static AgentAccessBootstrapResult NotPersistent(AgentAccessKeys? keys, Uri? issuer, string reason, bool transient = false) =>

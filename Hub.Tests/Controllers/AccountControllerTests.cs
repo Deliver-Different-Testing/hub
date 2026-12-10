@@ -6,6 +6,7 @@ using NSubstitute;
 
 namespace Hub.Tests.Controllers;
 
+[Collection("EnvironmentVariables")]
 public class AccountControllerTests
 {
     private static (AccountController Controller, IAccountService Service) Create()

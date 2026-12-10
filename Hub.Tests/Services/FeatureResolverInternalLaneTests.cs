@@ -2,6 +2,7 @@ using Hub.Models;
 using Hub.Services;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
+using static Hub.Tests.Helpers.FeatureResolverTestData;
 
 namespace Hub.Tests.Services;
 
@@ -97,7 +98,7 @@ public class FeatureResolverInternalLaneTests
     {
         await using var ctx = NewContext($"{nameof(An_agent_scoped_account_is_never_remapped_to_tenant)}-{clientTypeId}");
         Seed(ctx, clientId: 1, clientTypeId: clientTypeId);
-        Add(ctx, AgentTile, clientTypeId);
+        AddFeature(ctx, AgentTile, clientTypeId);
         await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // ucclInternal is a billing flag. Ticking it on an agent-scoped account
@@ -114,8 +115,8 @@ public class FeatureResolverInternalLaneTests
     // taken is unambiguous from the result set alone.
     private static void Seed(DynamicDespatchDbContext ctx, int clientId, int clientTypeId)
     {
-        Add(ctx, CustomerTile, CustomerType);
-        Add(ctx, TenantTile, TenantType);
+        AddFeature(ctx, CustomerTile, CustomerType);
+        AddFeature(ctx, TenantTile, TenantType);
 
         // Only UcclId and ClientTypeId matter to the resolver; the rest are
         // non-nullable on the entity and the in-memory provider enforces that.
@@ -130,35 +131,5 @@ public class FeatureResolverInternalLaneTests
             CreatedBy = "test",
             LastModifiedBy = "test"
         });
-    }
-
-    private static void Add(DynamicDespatchDbContext ctx, string key, int clientTypeId)
-    {
-        ctx.Features.Add(new Feature
-        {
-            FeatureKey = key,
-            DisplayName = key,
-            Description = "test",
-            Category = "HubTile",
-            ClientVisible = true,
-            ReleaseStatus = "Live"
-        });
-
-        ctx.ClientTypeFeatures.Add(new ClientTypeFeature
-        {
-            ClientTypeId = clientTypeId,
-            FeatureKey = key,
-            Visible = true
-        });
-    }
-
-    private static DynamicDespatchDbContext NewContext(string name)
-    {
-        var options = new DbContextOptionsBuilder<DespatchContext>()
-            .UseInMemoryDatabase(name)
-            .Options;
-
-        // Never consulted: OnConfiguring short-circuits when options are already set.
-        return new DynamicDespatchDbContext(options, Substitute.For<IConnectionStringManager>());
     }
 }

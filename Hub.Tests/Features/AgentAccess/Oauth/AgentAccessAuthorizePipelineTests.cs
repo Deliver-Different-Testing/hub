@@ -222,10 +222,8 @@ public partial class AgentAccessAuthorizePipelineTests
     public async Task The_code_redeems_for_tokens_bound_to_this_tenants_mcp_resource()
     {
         await using var app = await StartAsync();
-        var code = AssertRedirectToClient(await Consent(app, AuthorizeUrl(), "allow"))["code"]!;
 
-        var response = await Token(app, code, Verifier);
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
+        var (response, body) = await ConsentAndRedeem(app);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var jwt = new JwtSecurityTokenHandler().ReadJwtToken(body.GetProperty("access_token").GetString());
@@ -300,10 +298,8 @@ public partial class AgentAccessAuthorizePipelineTests
         var keySource = Substitute.For<IAgentAccessKeySource>();
         keySource.ReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((IReadOnlyDictionary<string, AgentAccessKeyParameter>)AgentAccessKeyLoaderTests.Stored(parameters, dates));
         await using var app = await StartAsync(keySource: keySource);
-        var code = AssertRedirectToClient(await Consent(app, AuthorizeUrl(), "allow"))["code"]!;
 
-        var response = await Token(app, code, Verifier);
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
+        var (response, body) = await ConsentAndRedeem(app);
         var jwks = JsonDocument.Parse(await Client(app).GetStringAsync("/.well-known/jwks", Ct)).RootElement;
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -466,6 +462,13 @@ public partial class AgentAccessAuthorizePipelineTests
         var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (user is not null) request.Headers.Add("X-Test-User", user);
         return Client(app).SendAsync(request, Ct);
+    }
+
+    private static async Task<(HttpResponseMessage Response, JsonElement Body)> ConsentAndRedeem(WebApplication app)
+    {
+        var code = AssertRedirectToClient(await Consent(app, AuthorizeUrl(), "allow"))["code"]!;
+        var response = await Token(app, code, Verifier);
+        return (response, JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement);
     }
 
     // The authorize endpoint sends the browser to the SPA's connect page with a sealed ticket; the page reads it back.

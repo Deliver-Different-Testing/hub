@@ -57,19 +57,9 @@ public class AdminUsersControllerTests : IDisposable
         var masterCtx = TestMasterContextFactory.CreateWithSeedData();
         var despatchCtx = TestDespatchContextFactory.CreateWithSeedData();
 
-        var mockProcs = Substitute.For<IDespatchContextProcedures>();
-        mockProcs.NET_stpContact_ResetPasswordAsync(
-                Arg.Any<int?>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
-                Arg.Any<OutputParameter<int>>(), Arg.Any<CancellationToken>())
-            .Returns(1);
-        despatchCtx.Procedures = mockProcs;
+        var repos = AccountTestData.CreateRepositories(masterCtx, despatchCtx);
 
-        var connectionStringManager = new ConnectionStringManager();
-        var authRepo = new AuthenticationRepository(masterCtx);
-        var tenantService = Substitute.For<ITenantService>();
-        var despatchRepo = new Repository(despatchCtx, tenantService);
-
-        var controller = new AdminUsersController(connectionStringManager, authRepo, despatchRepo);
+        var controller = new AdminUsersController(repos.ConnectionStringManager, repos.AuthRepo, repos.DespatchRepo);
         ControllerTestBase.SetupHttpContext(controller);
         return (controller, masterCtx);
     }
@@ -98,6 +88,49 @@ public class AdminUsersControllerTests : IDisposable
             UcctEmail = "new.user@example.com"
         };
 
+    private void ArrangeCreatedUserWithContact(TucClientContact? contact, User? user = null)
+    {
+        _authRepo.CreateUserAsync("new.user@example.com", 42, true).Returns(user ?? UserStub());
+        _authRepo.GetTenantConnectionStringAsync(42).Returns("Server=tenant-db;Database=foo;");
+        _despatchRepo.FetchUserByUsernameAsync("new.user@example.com").Returns(contact);
+    }
+
+    private void ArrangeInviteEmailThrows() =>
+        _despatchRepo.InitiatePasswordResetAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
+            .ThrowsAsync(new InvalidOperationException("smtp down"));
+
+    private async Task AssertTenantConnectedWithoutSendingEmailAsync()
+    {
+        _connectionStringManager.Received(1)
+            .SetConnectionString("Server=tenant-db;Database=foo;;User=test;Password=test;");
+        await _despatchRepo.DidNotReceive()
+            .InitiatePasswordResetAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+    }
+
+    private async Task AssertRejectedWithoutCreatingUserAsync<TResult>(object? result)
+    {
+        Assert.IsType<TResult>(result);
+        await _authRepo.DidNotReceive().CreateUserAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>());
+    }
+
+    private async Task AssertRejectedWithoutSavingAsync<TResult>(object? result)
+    {
+        Assert.IsType<TResult>(result);
+        await _authRepo.DidNotReceive().SaveAsync();
+    }
+
+    private async Task AssertUnauthorizedWithoutLookupAsync(object? result)
+    {
+        Assert.IsType<UnauthorizedResult>(result);
+        await _authRepo.DidNotReceive().GetUserByEmailAsync(Arg.Any<string>(), Arg.Any<bool?>());
+    }
+
+    private static T OkBody<T>(object? result)
+    {
+        var ok = Assert.IsType<OkObjectResult>(result);
+        return Assert.IsType<T>(ok.Value);
+    }
+
     // --- API-key gate (mock-based, exercise Create NP endpoint) -----------
 
     [Fact]
@@ -105,8 +138,7 @@ public class AdminUsersControllerTests : IDisposable
     {
         var result = await _controller.Create(null, ValidRequest());
 
-        Assert.IsType<UnauthorizedResult>(result);
-        await _authRepo.DidNotReceive().CreateUserAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>());
+        await AssertRejectedWithoutCreatingUserAsync<UnauthorizedResult>(result);
     }
 
     [Fact]
@@ -114,8 +146,7 @@ public class AdminUsersControllerTests : IDisposable
     {
         var result = await _controller.Create("wrong-key", ValidRequest());
 
-        Assert.IsType<UnauthorizedResult>(result);
-        await _authRepo.DidNotReceive().CreateUserAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>());
+        await AssertRejectedWithoutCreatingUserAsync<UnauthorizedResult>(result);
     }
 
     [Fact]
@@ -147,8 +178,7 @@ public class AdminUsersControllerTests : IDisposable
     {
         var result = await _controller.Create(ValidApiKey, null!);
 
-        Assert.IsType<BadRequestObjectResult>(result);
-        await _authRepo.DidNotReceive().CreateUserAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>());
+        await AssertRejectedWithoutCreatingUserAsync<BadRequestObjectResult>(result);
     }
 
     [Theory]
@@ -159,8 +189,7 @@ public class AdminUsersControllerTests : IDisposable
     {
         var result = await _controller.Create(ValidApiKey, new AdminUsersController.CreateNpUserRequest(email!, 1));
 
-        Assert.IsType<BadRequestObjectResult>(result);
-        await _authRepo.DidNotReceive().CreateUserAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>());
+        await AssertRejectedWithoutCreatingUserAsync<BadRequestObjectResult>(result);
     }
 
     [Theory]
@@ -170,8 +199,7 @@ public class AdminUsersControllerTests : IDisposable
     {
         var result = await _controller.Create(ValidApiKey, ValidRequest(tenantId: tenantId));
 
-        Assert.IsType<BadRequestObjectResult>(result);
-        await _authRepo.DidNotReceive().CreateUserAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<bool>());
+        await AssertRejectedWithoutCreatingUserAsync<BadRequestObjectResult>(result);
     }
 
     // --- Master.User outcomes -------------------------------------------
@@ -195,8 +223,7 @@ public class AdminUsersControllerTests : IDisposable
 
         var result = await _controller.Create(ValidApiKey, ValidRequest());
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.CreateNpUserResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.CreateNpUserResponse>(result);
         Assert.Equal(100, body.UserId);
         Assert.Equal("new.user@example.com", body.Email);
         Assert.False(body.InviteEmailSent);
@@ -207,44 +234,31 @@ public class AdminUsersControllerTests : IDisposable
     [Fact]
     public async Task Create_ContactMissingOnTenant_ReturnsOkWithInviteFalse()
     {
-        _authRepo.CreateUserAsync("new.user@example.com", 42, true).Returns(UserStub());
-        _authRepo.GetTenantConnectionStringAsync(42).Returns("Server=tenant-db;Database=foo;");
-        _despatchRepo.FetchUserByUsernameAsync("new.user@example.com").Returns((TucClientContact?)null);
+        ArrangeCreatedUserWithContact(null);
 
         var result = await _controller.Create(ValidApiKey, ValidRequest());
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.CreateNpUserResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.CreateNpUserResponse>(result);
         Assert.False(body.InviteEmailSent);
-        _connectionStringManager.Received(1)
-            .SetConnectionString("Server=tenant-db;Database=foo;;User=test;Password=test;");
-        await _despatchRepo.DidNotReceive()
-            .InitiatePasswordResetAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+        await AssertTenantConnectedWithoutSendingEmailAsync();
     }
 
     [Fact]
     public async Task Create_InviteEmailThrows_ReturnsOkWithInviteFalse()
     {
-        _authRepo.CreateUserAsync("new.user@example.com", 42, true).Returns(UserStub());
-        _authRepo.GetTenantConnectionStringAsync(42).Returns("Server=tenant-db;Database=foo;");
-        _despatchRepo.FetchUserByUsernameAsync("new.user@example.com").Returns(ContactStub());
-        _despatchRepo.InitiatePasswordResetAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
-            .ThrowsAsync(new InvalidOperationException("smtp down"));
+        ArrangeCreatedUserWithContact(ContactStub());
+        ArrangeInviteEmailThrows();
 
         var result = await _controller.Create(ValidApiKey, ValidRequest());
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.CreateNpUserResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.CreateNpUserResponse>(result);
         Assert.False(body.InviteEmailSent);
     }
 
     [Fact]
     public async Task Create_HappyPath_Returns201AndDispatchesInvite()
     {
-        _authRepo.CreateUserAsync("new.user@example.com", 42, true)
-            .Returns(UserStub(userId: 100, resetKey: "RESET-KEY-ABC"));
-        _authRepo.GetTenantConnectionStringAsync(42).Returns("Server=tenant-db;Database=foo;");
-        _despatchRepo.FetchUserByUsernameAsync("new.user@example.com").Returns(ContactStub(ucctId: 555));
+        ArrangeCreatedUserWithContact(ContactStub(ucctId: 555), UserStub(userId: 100, resetKey: "RESET-KEY-ABC"));
 
         var result = await _controller.Create(ValidApiKey, ValidRequest());
 
@@ -271,10 +285,7 @@ public class AdminUsersControllerTests : IDisposable
         Environment.SetEnvironmentVariable("ReplyEmail", null);
         Environment.SetEnvironmentVariable("ResetBaseLink", null);
 
-        _authRepo.CreateUserAsync("new.user@example.com", 42, true)
-            .Returns(UserStub(resetKey: "RK"));
-        _authRepo.GetTenantConnectionStringAsync(42).Returns("Server=tenant-db;Database=foo;");
-        _despatchRepo.FetchUserByUsernameAsync("new.user@example.com").Returns(ContactStub(ucctId: 555));
+        ArrangeCreatedUserWithContact(ContactStub(ucctId: 555), UserStub(resetKey: "RK"));
 
         var result = await _controller.Create(ValidApiKey, ValidRequest());
 
@@ -394,8 +405,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await controller.CreateTenantUser(ValidApiKey,
             new AdminUsersController.CreateNpUserRequest("ghost@test.com", 1));
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.CreateNpUserResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.CreateNpUserResponse>(result);
         Assert.False(body.InviteEmailSent);
 
         // Row is still created as a tenant user (partial-success contract).
@@ -544,8 +554,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SetPassword(null,
             new AdminUsersController.SetPasswordRequest("staff.user@example.com", "Password1!"));
 
-        Assert.IsType<UnauthorizedResult>(result);
-        await _authRepo.DidNotReceive().GetUserByEmailAsync(Arg.Any<string>(), Arg.Any<bool?>());
+        await AssertUnauthorizedWithoutLookupAsync(result);
     }
 
     [Theory]
@@ -558,8 +567,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SetPassword(ValidApiKey,
             new AdminUsersController.SetPasswordRequest(email, password));
 
-        Assert.IsType<BadRequestObjectResult>(result);
-        await _authRepo.DidNotReceive().SaveAsync();
+        await AssertRejectedWithoutSavingAsync<BadRequestObjectResult>(result);
     }
 
     [Fact]
@@ -570,8 +578,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SetPassword(ValidApiKey,
             new AdminUsersController.SetPasswordRequest("staff.user@example.com", "Password1!"));
 
-        Assert.IsType<NotFoundObjectResult>(result);
-        await _authRepo.DidNotReceive().SaveAsync();
+        await AssertRejectedWithoutSavingAsync<NotFoundObjectResult>(result);
     }
 
     [Fact]
@@ -583,8 +590,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SetPassword(ValidApiKey,
             new AdminUsersController.SetPasswordRequest("staff.user@example.com", "Password1!"));
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.SetPasswordResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.SetPasswordResponse>(result);
         Assert.Equal(100, body.UserId);
 
         Assert.NotEqual("OLD-HASH", user.Password);
@@ -629,8 +635,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SendReset(null,
             new AdminUsersController.SendResetRequest("staff.user@example.com"));
 
-        Assert.IsType<UnauthorizedResult>(result);
-        await _authRepo.DidNotReceive().GetUserByEmailAsync(Arg.Any<string>(), Arg.Any<bool?>());
+        await AssertUnauthorizedWithoutLookupAsync(result);
     }
 
     [Theory]
@@ -641,8 +646,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SendReset(ValidApiKey,
             new AdminUsersController.SendResetRequest(email));
 
-        Assert.IsType<BadRequestObjectResult>(result);
-        await _authRepo.DidNotReceive().SaveAsync();
+        await AssertRejectedWithoutSavingAsync<BadRequestObjectResult>(result);
     }
 
     [Fact]
@@ -653,8 +657,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SendReset(ValidApiKey,
             new AdminUsersController.SendResetRequest("staff.user@example.com"));
 
-        Assert.IsType<NotFoundObjectResult>(result);
-        await _authRepo.DidNotReceive().SaveAsync();
+        await AssertRejectedWithoutSavingAsync<NotFoundObjectResult>(result);
     }
 
     [Fact]
@@ -666,8 +669,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SendReset(ValidApiKey,
             new AdminUsersController.SendResetRequest("staff.user@example.com"));
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.SendResetResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.SendResetResponse>(result);
         Assert.False(body.ResetEmailSent);
         // CHANGED 2026-09-04. This used to assert the key WAS rotated, which is
         // what the code did - and it is the bug. A send that cannot happen must
@@ -686,13 +688,9 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SendReset(ValidApiKey,
             new AdminUsersController.SendResetRequest("staff.user@example.com"));
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.SendResetResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.SendResetResponse>(result);
         Assert.False(body.ResetEmailSent);
-        _connectionStringManager.Received(1)
-            .SetConnectionString("Server=tenant-db;Database=foo;;User=test;Password=test;");
-        await _despatchRepo.DidNotReceive()
-            .InitiatePasswordResetAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+        await AssertTenantConnectedWithoutSendingEmailAsync();
     }
 
     [Fact]
@@ -700,14 +698,12 @@ public class AdminUsersControllerTests : IDisposable
     {
         _authRepo.GetUserByEmailAsync("staff.user@example.com", false).Returns(StaffUserWithTenant());
         _despatchRepo.FetchUserByUsernameAsync("staff.user@example.com").Returns(ContactStub());
-        _despatchRepo.InitiatePasswordResetAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
-            .ThrowsAsync(new InvalidOperationException("smtp down"));
+        ArrangeInviteEmailThrows();
 
         var result = await _controller.SendReset(ValidApiKey,
             new AdminUsersController.SendResetRequest("staff.user@example.com"));
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.SendResetResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.SendResetResponse>(result);
         Assert.False(body.ResetEmailSent);
     }
 
@@ -721,8 +717,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.SendReset(ValidApiKey,
             new AdminUsersController.SendResetRequest("staff.user@example.com"));
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.SendResetResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.SendResetResponse>(result);
         Assert.True(body.ResetEmailSent);
 
         await _despatchRepo.Received(1).InitiatePasswordResetAsync(
@@ -756,8 +751,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.ChangeEmail(null,
             new AdminUsersController.ChangeEmailRequest("old@example.com", "new@example.com"));
 
-        Assert.IsType<UnauthorizedResult>(result);
-        await _authRepo.DidNotReceive().GetUserByEmailAsync(Arg.Any<string>(), Arg.Any<bool?>());
+        await AssertUnauthorizedWithoutLookupAsync(result);
     }
 
     [Theory]
@@ -769,8 +763,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.ChangeEmail(ValidApiKey,
             new AdminUsersController.ChangeEmailRequest(current, next));
 
-        Assert.IsType<BadRequestObjectResult>(result);
-        await _authRepo.DidNotReceive().SaveAsync();
+        await AssertRejectedWithoutSavingAsync<BadRequestObjectResult>(result);
     }
 
     [Fact]
@@ -779,8 +772,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.ChangeEmail(ValidApiKey,
             new AdminUsersController.ChangeEmailRequest("Same@example.com", "same@example.com"));
 
-        Assert.IsType<BadRequestObjectResult>(result);
-        await _authRepo.DidNotReceive().SaveAsync();
+        await AssertRejectedWithoutSavingAsync<BadRequestObjectResult>(result);
     }
 
     [Fact]
@@ -791,8 +783,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.ChangeEmail(ValidApiKey,
             new AdminUsersController.ChangeEmailRequest("old@example.com", "new@example.com"));
 
-        Assert.IsType<NotFoundObjectResult>(result);
-        await _authRepo.DidNotReceive().SaveAsync();
+        await AssertRejectedWithoutSavingAsync<NotFoundObjectResult>(result);
     }
 
     [Fact]
@@ -820,8 +811,7 @@ public class AdminUsersControllerTests : IDisposable
         var result = await _controller.ChangeEmail(ValidApiKey,
             new AdminUsersController.ChangeEmailRequest("Operations@taxisgb.co.nz", "janelle@taxisgb.co.nz"));
 
-        var ok = Assert.IsType<OkObjectResult>(result);
-        var body = Assert.IsType<AdminUsersController.ChangeEmailResponse>(ok.Value);
+        var body = OkBody<AdminUsersController.ChangeEmailResponse>(result);
         Assert.Equal("janelle@taxisgb.co.nz", body.Email);
         Assert.Equal(user.UserId, body.UserId);
         Assert.Equal("janelle@taxisgb.co.nz", user.Email);

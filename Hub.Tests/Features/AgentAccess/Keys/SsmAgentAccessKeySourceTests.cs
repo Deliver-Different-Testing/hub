@@ -11,19 +11,20 @@ public class SsmAgentAccessKeySourceTests
 {
     private const string Prefix = "/Hub/urgent/AgentAccess";
 
-    [Fact]
-    public async Task Reads_by_path_with_decryption_and_maps_parameters_by_leaf_name()
+    private static IAmazonSimpleSystemsManagement SsmHolding(params Parameter[] parameters)
     {
         var ssm = Substitute.For<IAmazonSimpleSystemsManagement>();
         ssm.GetParametersByPathAsync(Arg.Any<GetParametersByPathRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new GetParametersByPathResponse
-            {
-                Parameters =
-                [
-                    new Parameter { Name = $"{Prefix}/SigningKey", Value = "sign" },
-                    new Parameter { Name = $"{Prefix}/EncryptionKey", Value = "enc" }
-                ]
-            });
+            .Returns(new GetParametersByPathResponse { Parameters = [.. parameters] });
+        return ssm;
+    }
+
+    [Fact]
+    public async Task Reads_by_path_with_decryption_and_maps_parameters_by_leaf_name()
+    {
+        var ssm = SsmHolding(
+            new Parameter { Name = $"{Prefix}/SigningKey", Value = "sign" },
+            new Parameter { Name = $"{Prefix}/EncryptionKey", Value = "enc" });
 
         var result = await new SsmAgentAccessKeySource(ssm).ReadAsync(Prefix, TestContext.Current.CancellationToken);
 
@@ -37,17 +38,10 @@ public class SsmAgentAccessKeySourceTests
     [Fact]
     public async Task Created_keys_under_the_prefix_are_read_by_their_name_below_it()
     {
-        var ssm = Substitute.For<IAmazonSimpleSystemsManagement>();
-        ssm.GetParametersByPathAsync(Arg.Any<GetParametersByPathRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new GetParametersByPathResponse
-            {
-                Parameters =
-                [
-                    new Parameter { Name = $"{Prefix}/SigningKey", Value = "legacy" },
-                    new Parameter { Name = $"{Prefix}/signing/20261105010203-0a1b2c3d", Value = "sign" },
-                    new Parameter { Name = $"{Prefix}/encryption/20261105010203-4e5f6a7b", Value = "enc" }
-                ]
-            });
+        var ssm = SsmHolding(
+            new Parameter { Name = $"{Prefix}/SigningKey", Value = "legacy" },
+            new Parameter { Name = $"{Prefix}/signing/20261105010203-0a1b2c3d", Value = "sign" },
+            new Parameter { Name = $"{Prefix}/encryption/20261105010203-4e5f6a7b", Value = "enc" });
 
         var result = await new SsmAgentAccessKeySource(ssm).ReadAsync(Prefix, TestContext.Current.CancellationToken);
 
@@ -60,12 +54,7 @@ public class SsmAgentAccessKeySourceTests
     public async Task Carries_each_parameters_last_modified_date()
     {
         var written = new DateTime(2026, 11, 5, 1, 2, 3, DateTimeKind.Utc);
-        var ssm = Substitute.For<IAmazonSimpleSystemsManagement>();
-        ssm.GetParametersByPathAsync(Arg.Any<GetParametersByPathRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new GetParametersByPathResponse
-            {
-                Parameters = [new Parameter { Name = $"{Prefix}/signing/20261105010203-0a1b2c3d", Value = "sign", LastModifiedDate = written }]
-            });
+        var ssm = SsmHolding(new Parameter { Name = $"{Prefix}/signing/20261105010203-0a1b2c3d", Value = "sign", LastModifiedDate = written });
 
         var result = await new SsmAgentAccessKeySource(ssm).ReadAsync(Prefix, TestContext.Current.CancellationToken);
 
