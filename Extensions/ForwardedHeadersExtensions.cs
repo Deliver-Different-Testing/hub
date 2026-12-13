@@ -23,7 +23,8 @@ public static class ForwardedHeadersExtensions
     public static ForwardedHeadersOptions CreateOptions(IConfiguration configuration)
     {
         var networks = new List<System.Net.IPNetwork>();
-        foreach (var entry in configuration.GetSection(TrustedNetworksSetting).Get<string[]>() ?? [])
+        var entries = configuration.GetSection(TrustedNetworksSetting).Get<string[]>() ?? [];
+        foreach (var entry in entries)
         {
             if (System.Net.IPNetwork.TryParse(entry?.Trim(), out var network))
             {
@@ -35,16 +36,21 @@ public static class ForwardedHeadersExtensions
             }
         }
 
-        var usingDefaults = networks.Count == 0;
-        if (usingDefaults)
+        if (entries.Length == 0)
         {
             networks.AddRange(DefaultTrustedNetworks.Select(System.Net.IPNetwork.Parse));
             Log.Information("{Setting} is not set, so the default private ranges are trusted for X-Forwarded-For", TrustedNetworksSetting);
         }
+        else if (networks.Count == 0)
+        {
+            Log.Error("{Setting} has no valid CIDR, so no forwarded headers are trusted", TrustedNetworksSetting);
+        }
 
         var options = new ForwardedHeadersOptions
         {
-            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+            ForwardedHeaders = networks.Count > 0
+                ? ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+                : ForwardedHeaders.None,
             ForwardLimit = 1
         };
         options.KnownIPNetworks.Clear();

@@ -71,9 +71,9 @@ public class ForwardedHeadersExtensionsTests
     }
 
     [Fact]
-    public async Task InvalidOnlyConfig_FallsBackToPrivateDefaults()
+    public async Task InvalidOnlyConfig_TrustsNothing()
     {
-        Assert.Equal("10.0.0.5|https", await SeenAsync(IPAddress.Parse("10.1.2.3"), "not-a-cidr"));
+        Assert.Equal("10.1.2.3|http", await SeenAsync(IPAddress.Parse("10.1.2.3"), "not-a-cidr"));
     }
 
     [Fact]
