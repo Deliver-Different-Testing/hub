@@ -23,9 +23,10 @@ public class TenantsController(
     public async Task<IActionResult> GetConnectionString(
         [FromHeader(Name = "X-Api-Key")] string? apiKey,
         int tenantId,
-        [FromHeader(Name = "Authorization")] string? authorization = null)
+        [FromHeader(Name = "Authorization")] string? authorization = null,
+        [FromHeader(Name = "X-Tenant-Key")] string? tenantKey = null)
     {
-        if (await DenyAsync(apiKey, authorization, tenantId) is { } denied)
+        if (await DenyAsync(apiKey, authorization, tenantKey, tenantId) is { } denied)
         {
             return denied;
         }
@@ -60,9 +61,10 @@ public class TenantsController(
     public async Task<IActionResult> GetTimeZone(
         [FromHeader(Name = "X-Api-Key")] string? apiKey,
         int tenantId,
-        [FromHeader(Name = "Authorization")] string? authorization = null)
+        [FromHeader(Name = "Authorization")] string? authorization = null,
+        [FromHeader(Name = "X-Tenant-Key")] string? tenantKey = null)
     {
-        if (await DenyAsync(apiKey, authorization, tenantId) is { } denied)
+        if (await DenyAsync(apiKey, authorization, tenantKey, tenantId) is { } denied)
         {
             return denied;
         }
@@ -97,9 +99,10 @@ public class TenantsController(
     public async Task<IActionResult> GetCountry(
         [FromHeader(Name = "X-Api-Key")] string? apiKey,
         int tenantId,
-        [FromHeader(Name = "Authorization")] string? authorization = null)
+        [FromHeader(Name = "Authorization")] string? authorization = null,
+        [FromHeader(Name = "X-Tenant-Key")] string? tenantKey = null)
     {
-        if (await DenyAsync(apiKey, authorization, tenantId) is { } denied)
+        if (await DenyAsync(apiKey, authorization, tenantKey, tenantId) is { } denied)
         {
             return denied;
         }
@@ -150,9 +153,10 @@ public class TenantsController(
         [FromHeader(Name = "X-Api-Key")] string? apiKey,
         int tenantId,
         [FromBody] ShopifyTenantHostRequest? request,
-        [FromHeader(Name = "Authorization")] string? authorization = null)
+        [FromHeader(Name = "Authorization")] string? authorization = null,
+        [FromHeader(Name = "X-Tenant-Key")] string? tenantKey = null)
     {
-        if (await DenyAsync(apiKey, authorization, tenantId) is { } denied)
+        if (await DenyAsync(apiKey, authorization, tenantKey, tenantId) is { } denied)
         {
             return denied;
         }
@@ -186,8 +190,8 @@ public class TenantsController(
         }
     }
 
-    private async Task<IActionResult?> DenyAsync(string? apiKey, string? authorization, int tenantId) =>
-        await _callers.AuthorizeAsync(authorization, apiKey, tenantId, HttpContext?.RequestAborted ?? default) switch
+    private async Task<IActionResult?> DenyAsync(string? apiKey, string? authorization, string? tenantKey, int tenantId) =>
+        await _callers.AuthorizeAsync(authorization, apiKey, tenantKey, tenantId, HttpContext?.RequestAborted ?? default) switch
         {
             TenantCallerDecision.Allowed => null,
             TenantCallerDecision.Forbidden => StatusCode(StatusCodes.Status403Forbidden),

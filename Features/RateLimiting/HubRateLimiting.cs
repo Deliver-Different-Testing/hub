@@ -68,6 +68,11 @@ public static class HubRateLimiting
     private static string ApiPartition(HttpContext context)
     {
         var request = context.Request;
+        if (request.Headers.TryGetValue("X-Tenant-Key", out var tenantKey) && !string.IsNullOrEmpty(tenantKey.ToString()))
+        {
+            return "tenant-key:" + CredentialKey(tenantKey.ToString());
+        }
+
         if (request.Headers.TryGetValue("X-Api-Key", out var key) && !string.IsNullOrEmpty(key.ToString()))
         {
             return "key:" + CredentialKey(key.ToString());

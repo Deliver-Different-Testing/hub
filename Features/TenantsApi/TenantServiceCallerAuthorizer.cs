@@ -42,12 +42,14 @@ public enum TenantCallerDecision { Allowed, Unauthorized, Forbidden }
 public interface ITenantServiceCallerAuthorizer
 {
     Task<TenantCallerDecision> AuthorizeAsync(
-        string? authorization, string? apiKey, int tenantId, CancellationToken cancellationToken = default);
+        string? authorization, string? apiKey, string? tenantKey, int tenantId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
 /// Decides whether a caller of the tenant-directory endpoints may read one tenant. A bearer token is an
-/// attempt at the service-account path and is never rescued by the shared key; the shared key stays only
+/// attempt at the service-account path and is never rescued by the shared key. An X-Tenant-Key header carries
+/// a key derived from PartnerDirectoryApiKey for that one tenant (see TenantApiKey and tools/Get-TenantApiKey.ps1),
+/// is checked against the tenant id in the route and is likewise never rescued by the shared key; the shared key stays only
 /// as a flagged transition path (TenantsApi:AllowSharedKey) and logs a deprecation line on each use.
 /// </summary>
 public sealed class TenantServiceCallerAuthorizer(TenantServiceCallerOptions options, IAgentAccessClusterJwks? jwks)
@@ -59,7 +61,7 @@ public sealed class TenantServiceCallerAuthorizer(TenantServiceCallerOptions opt
         jwks is null ? null : new AgentAccessServiceTokenValidator(options.Tokens, jwks, Audience, "Tenants API");
 
     public async Task<TenantCallerDecision> AuthorizeAsync(
-        string? authorization, string? apiKey, int tenantId, CancellationToken cancellationToken = default)
+        string? authorization, string? apiKey, string? tenantKey, int tenantId, CancellationToken cancellationToken = default)
     {
         if (authorization?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true)
         {
@@ -77,6 +79,17 @@ public sealed class TenantServiceCallerAuthorizer(TenantServiceCallerOptions opt
             }
 
             return TenantCallerDecision.Allowed;
+        }
+
+        if (!string.IsNullOrEmpty(tenantKey))
+        {
+            if (TenantApiKey.Matches(tenantKey, Environment.GetEnvironmentVariable("PartnerDirectoryApiKey"), tenantId))
+            {
+                return TenantCallerDecision.Allowed;
+            }
+
+            Log.Warning("Tenants API: invalid tenant key for tenant {TenantId}", tenantId);
+            return TenantCallerDecision.Unauthorized;
         }
 
         if (options.AllowSharedKey && ServiceApiKey.Matches(apiKey, Environment.GetEnvironmentVariable("PartnerDirectoryApiKey")))
