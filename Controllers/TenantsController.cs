@@ -1,4 +1,5 @@
-﻿using Hub.Interfaces;
+﻿using Hub.Features.TenantsApi;
+using Hub.Interfaces;
 using Hub.Shared;
 using Hub.ViewModels;
 using Microsoft.AspNetCore.Authorization;
@@ -11,16 +12,22 @@ namespace Hub.Controllers;
 [Route("api/tenants/{tenantId:int}")]
 [AllowAnonymous]
 [EnableRateLimiting("api")]
-public class TenantsController(IAuthenticationRepository authenticationRepository) : Controller
+public class TenantsController(
+    IAuthenticationRepository authenticationRepository,
+    ITenantServiceCallerAuthorizer? callerAuthorizer = null) : Controller
 {
+    private readonly ITenantServiceCallerAuthorizer _callers =
+        callerAuthorizer ?? new TenantServiceCallerAuthorizer(TenantServiceCallerOptions.KeyOnly, null);
+
     [HttpGet("connection-string")]
     public async Task<IActionResult> GetConnectionString(
         [FromHeader(Name = "X-Api-Key")] string? apiKey,
-        int tenantId)
+        int tenantId,
+        [FromHeader(Name = "Authorization")] string? authorization = null)
     {
-        if (!IsApiKeyValid(apiKey))
+        if (await DenyAsync(apiKey, authorization, tenantId) is { } denied)
         {
-            return Unauthorized();
+            return denied;
         }
 
         try
@@ -52,11 +59,12 @@ public class TenantsController(IAuthenticationRepository authenticationRepositor
     [HttpGet("time-zone")]
     public async Task<IActionResult> GetTimeZone(
         [FromHeader(Name = "X-Api-Key")] string? apiKey,
-        int tenantId)
+        int tenantId,
+        [FromHeader(Name = "Authorization")] string? authorization = null)
     {
-        if (!IsApiKeyValid(apiKey))
+        if (await DenyAsync(apiKey, authorization, tenantId) is { } denied)
         {
-            return Unauthorized();
+            return denied;
         }
 
         try
@@ -88,11 +96,12 @@ public class TenantsController(IAuthenticationRepository authenticationRepositor
     [HttpGet("country")]
     public async Task<IActionResult> GetCountry(
         [FromHeader(Name = "X-Api-Key")] string? apiKey,
-        int tenantId)
+        int tenantId,
+        [FromHeader(Name = "Authorization")] string? authorization = null)
     {
-        if (!IsApiKeyValid(apiKey))
+        if (await DenyAsync(apiKey, authorization, tenantId) is { } denied)
         {
-            return Unauthorized();
+            return denied;
         }
 
         try
@@ -140,11 +149,12 @@ public class TenantsController(IAuthenticationRepository authenticationRepositor
     public async Task<IActionResult> PutShopifyHost(
         [FromHeader(Name = "X-Api-Key")] string? apiKey,
         int tenantId,
-        [FromBody] ShopifyTenantHostRequest? request)
+        [FromBody] ShopifyTenantHostRequest? request,
+        [FromHeader(Name = "Authorization")] string? authorization = null)
     {
-        if (!IsApiKeyValid(apiKey))
+        if (await DenyAsync(apiKey, authorization, tenantId) is { } denied)
         {
-            return Unauthorized();
+            return denied;
         }
 
         // Trailing slash off here, so the stored string is the one the front door compares and
@@ -176,8 +186,11 @@ public class TenantsController(IAuthenticationRepository authenticationRepositor
         }
     }
 
-    // The key check itself moved to Hub.Shared.ServiceApiKey when Shopify merchant sign-in became a
-    // second controller needing the same two tiers. Aliased rather than rewritten at nine call sites,
-    // so this file's diff stays about what left it rather than about punctuation.
-    private static bool IsApiKeyValid(string? apiKey) => ServiceApiKey.IsValid(apiKey);
+    private async Task<IActionResult?> DenyAsync(string? apiKey, string? authorization, int tenantId) =>
+        await _callers.AuthorizeAsync(authorization, apiKey, tenantId, HttpContext?.RequestAborted ?? default) switch
+        {
+            TenantCallerDecision.Allowed => null,
+            TenantCallerDecision.Forbidden => StatusCode(StatusCodes.Status403Forbidden),
+            _ => Unauthorized()
+        };
 }

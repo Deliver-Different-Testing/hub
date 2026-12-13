@@ -6,6 +6,8 @@ using Hub.Extensions;
 using Hub.Features.AgentAccess.Keys;
 using Hub.Features.AgentAccess.Oauth;
 using Hub.Features.AiAssistant;
+using Hub.Features.RateLimiting;
+using Hub.Features.TenantsApi;
 using Hub.Services;
 using Hub.ViewModels;
 using Microsoft.AspNetCore.DataProtection;
@@ -74,6 +76,7 @@ else
     Log.Warning("Agent access: {Description}", agentAccessStore.Description);
 }
 
+var tenantCallerOptions = TenantServiceCallerOptions.FromConfiguration(builder.Configuration);
 builder.Services.AddAgentAccessOAuth(
     agentAccessStore.ConnectionString,
     new AgentAccessOAuthSettings(
@@ -90,7 +93,15 @@ builder.Services.AddAgentAccessOAuth(
         ClusterIssuer: builder.Configuration["AgentAccess:ClusterIssuer"],
         McpServiceAccounts: builder.Configuration.GetSection("AgentAccess:McpServiceAccounts").Get<string[]>(),
         AdminServiceAccounts: builder.Configuration.GetSection("AgentAccess:AdminServiceAccounts").Get<string[]>(),
-        CapabilityServiceAccounts: builder.Configuration.GetSection("AgentAccess:CapabilityServiceAccounts").Get<string[]>()));
+        CapabilityServiceAccounts: builder.Configuration.GetSection("AgentAccess:CapabilityServiceAccounts").Get<string[]>(),
+        TenantServiceAccounts: tenantCallerOptions.Callers.Select(c => c.ServiceAccount).ToList()));
+builder.Services.AddSingleton(tenantCallerOptions);
+builder.Services.AddSingleton<ITenantServiceCallerAuthorizer>(provider => new TenantServiceCallerAuthorizer(
+    provider.GetRequiredService<TenantServiceCallerOptions>(), provider.GetRequiredService<IAgentAccessClusterJwks>()));
+if (tenantCallerOptions.AllowSharedKey)
+{
+    Log.Warning("Tenants API still accepts the shared PartnerDirectoryApiKey (TenantsApi:AllowSharedKey); it is deprecated");
+}
 
 if (builder.Environment.IsDevelopment())
 {
@@ -188,43 +199,17 @@ builder.Services.AddSession(options =>
     options.IdleTimeout = TimeSpan.FromMinutes(60 * 24);
 });
 
-// Rate limiting.
-//
-// Eight [EnableRateLimiting] attributes were already on controllers across this application, naming
-// "api" and "auth" - and none of them did anything, because the limiter was never registered. This
-// registers it, which means those attributes start being honoured the moment a policy of that name
-// exists.
-//
-// So "api" and "auth" are defined here as deliberate no-ops. Turning on real limits for sign-in,
-// admin users, the partner directory and tenant branding all at once is a live behaviour change
-// across endpoints that have never been limited, and it is not this change's to make - it needs
-// numbers somebody has chosen. Naming them keeps the attributes from throwing "No policy found"
-// while leaving exactly one seam to fill in when those numbers exist.
+// Rate limiting: "auth" is a per-IP limit on sign-in and reset endpoints (per-account limits live in AuthAttemptLimiter),
+// "api" a per-key limit on service endpoints; see HubRateLimiting for the numbers.
+builder.Services.AddSingleton<IAuthAttemptLimiter, AuthAttemptLimiter>();
 builder.Services.AddRateLimiter(options =>
 {
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-    options.AddPolicy("api", _ => RateLimitPartition.GetNoLimiter("all"));
-    options.AddPolicy("auth", _ => RateLimitPartition.GetNoLimiter("all"));
+    HubRateLimiting.Configure(options);
     AssistantRateLimiting.Add(options);
-
-    // Merchant sign-in answers a guess at a password, which is a far softer target than an
-    // eighty-bit pairing code. This limit is load-bearing rather than belt-and-braces.
-    //
-    // Partitioned by shop, and that is the point: every request arrives from the front door's egress
-    // The one real policy here was Shopify merchant sign-in, partitioned by shop with a global cap
-    // behind it across every shop at once. Both went with the endpoints: the front door checks a
-    // merchant's password against master itself now, and rate-limits it there - see
-    // RateLimitPolicies.SignIn in dfrnt-shopify-app, which is the limiter that matters, because it
-    // is the one in front of the PBKDF2 verification.
-    //
-    // With /api/shopify gone the GlobalLimiter had nothing left to bound - every other path
-    // resolved to NoLimiter - so it went too rather than staying as a no-op wrapped around every
-    // request in the application.
 });
 
 var app = builder.Build();
-app.UseIngressForwardedHeaders();
+app.UseIngressForwardedHeaders(builder.Configuration);
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/healthz");

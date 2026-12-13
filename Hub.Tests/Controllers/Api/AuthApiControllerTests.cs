@@ -25,6 +25,68 @@ public class AuthApiControllerTests
     private static LoginViewModel Model(string? returnUrl = null) =>
         new() { Email = "staff@test.com", Password = "TestPassword1!", ReturnUrl = returnUrl };
 
+    private static (AuthApiController Controller, IAccountService Service) CreateLimited()
+    {
+        var service = Substitute.For<IAccountService>();
+        var controller = new AuthApiController(service, new Hub.Features.RateLimiting.AuthAttemptLimiter());
+        ControllerTestBase.SetupHttpContext(controller, ClaimsPrincipalFactory.CreateAnonymous());
+        return (controller, service);
+    }
+
+    [Fact]
+    public async Task Login_TooManyFailuresForOneEmail_Returns429WithRetryAfter_OtherEmailsStillWork()
+    {
+        var (controller, service) = CreateLimited();
+        service.LoginAsync(null!, null!, null).ReturnsForAnyArgs(AuthResult.Failure("no"));
+        for (var i = 0; i < Hub.Features.RateLimiting.HubRateLimiting.LoginPerEmail; i++) await controller.Login(Model());
+
+        var blocked = Assert.IsType<ObjectResult>(await controller.Login(Model()));
+        Assert.Equal(429, blocked.StatusCode);
+        Assert.True(int.Parse(controller.Response.Headers.RetryAfter.ToString()) >= 1);
+
+        var other = await controller.Login(new LoginViewModel { Email = "other@test.com", Password = "x" });
+        Assert.Equal(400, Assert.IsType<BadRequestObjectResult>(other).StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_Success_ClearsTheFailureCount()
+    {
+        var (controller, service) = CreateLimited();
+        service.LoginAsync(null!, null!, null).ReturnsForAnyArgs(AuthResult.Failure("no"));
+        for (var i = 0; i < Hub.Features.RateLimiting.HubRateLimiting.LoginPerEmail - 1; i++) await controller.Login(Model());
+        service.LoginAsync(null!, null!, null).ReturnsForAnyArgs(AuthResult.Redirect("/"));
+        await controller.Login(Model());
+        service.LoginAsync(null!, null!, null).ReturnsForAnyArgs(AuthResult.Failure("no"));
+
+        Assert.IsType<BadRequestObjectResult>(await controller.Login(Model()));
+    }
+
+    [Fact]
+    public async Task ForgotPassword_SixthRequestForOneEmailInAnHour_Returns429()
+    {
+        var (controller, service) = CreateLimited();
+        for (var i = 0; i < Hub.Features.RateLimiting.HubRateLimiting.ResetPerEmail; i++)
+        {
+            Assert.IsType<OkObjectResult>(await controller.ForgotPassword(new ForgotPasswordViewModel { Email = "a@x.com" }));
+        }
+
+        var blocked = Assert.IsType<ObjectResult>(await controller.ForgotPassword(new ForgotPasswordViewModel { Email = "A@x.com" }));
+        Assert.Equal(429, blocked.StatusCode);
+        await service.Received(Hub.Features.RateLimiting.HubRateLimiting.ResetPerEmail)
+            .ForgotPasswordAsync(Arg.Any<string>(), Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task ResetPassword_FifthFailedTryOnACode_BlocksFurtherTries()
+    {
+        var (controller, service) = CreateLimited();
+        service.ResetPasswordAsync(null!, null!).ReturnsForAnyArgs(AuthResult.Failure("expired"));
+        var model = new ResetPasswordViewModel { Code = "guess", Password = "Abcdef1!x", ConfirmPassword = "Abcdef1!x" };
+        for (var i = 0; i < Hub.Features.RateLimiting.HubRateLimiting.ResetCodeTries; i++) await controller.ResetPassword(model);
+
+        Assert.Equal(429, Assert.IsType<ObjectResult>(await controller.ResetPassword(model)).StatusCode);
+    }
+
     // ---- login ----
 
     [Fact]

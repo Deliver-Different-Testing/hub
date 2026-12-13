@@ -1,3 +1,4 @@
+using Hub.Features.RateLimiting;
 using Hub.Interfaces;
 using Hub.ViewModels;
 using Microsoft.AspNetCore.Authorization;
@@ -7,8 +8,16 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace Hub.Controllers.Api;
 
 [Route("api/auth")]
-public class AuthApiController(IAccountService accountService) : SpaApiControllerBase
+public class AuthApiController(IAccountService accountService, IAuthAttemptLimiter? attempts = null) : SpaApiControllerBase
 {
+    private IActionResult? Throttled(string bucket, string key, int limit, TimeSpan window)
+    {
+        if (attempts?.RetryAfter(bucket, key, limit, window) is not { } wait) return null;
+
+        Response.Headers.RetryAfter = Math.Max((int)Math.Ceiling(wait.TotalSeconds), 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return StatusCode(StatusCodes.Status429TooManyRequests, new ApiError("Too many attempts. Try again later."));
+    }
+
     [HttpPost("login")]
     [AllowAnonymous]
     [EnableRateLimiting("auth")]
@@ -16,14 +25,24 @@ public class AuthApiController(IAccountService accountService) : SpaApiControlle
     {
         // A local return URL brings the user back to what they were doing, such as an AI app's
         // authorization request. Anything that could leave Hub is ignored.
+        if (Throttled("login", model.Email, HubRateLimiting.LoginPerEmail, HubRateLimiting.LoginWindow) is { } throttled)
+        {
+            return throttled;
+        }
+
         var localReturnUrl = !string.IsNullOrEmpty(model.ReturnUrl) && Url.IsLocalUrl(model.ReturnUrl)
             ? model.ReturnUrl
             : null;
 
         var result = await accountService.LoginAsync(HttpContext, model, localReturnUrl);
-        return result.Succeeded
-            ? Ok(new RedirectResponse(result.RedirectUrl))
-            : BadRequest(new ApiError(result.Error!));
+        if (result.Succeeded)
+        {
+            attempts?.Reset("login", model.Email);
+            return Ok(new RedirectResponse(result.RedirectUrl));
+        }
+
+        attempts?.Record("login", model.Email, HubRateLimiting.LoginWindow);
+        return BadRequest(new ApiError(result.Error!));
     }
 
     [HttpPost("logout")]
@@ -39,6 +58,12 @@ public class AuthApiController(IAccountService accountService) : SpaApiControlle
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordViewModel model)
     {
+        if (Throttled("forgot", model.Email, HubRateLimiting.ResetPerEmail, HubRateLimiting.ResetWindow) is { } throttled)
+        {
+            return throttled;
+        }
+
+        attempts?.Record("forgot", model.Email, HubRateLimiting.ResetWindow);
         var outcome = await accountService.ForgotPasswordAsync(model.Email, model.RecaptchaToken);
 
         // Every outcome but a failed captcha answers alike, so the endpoint cannot be used to
@@ -50,12 +75,22 @@ public class AuthApiController(IAccountService accountService) : SpaApiControlle
 
     [HttpGet("reset-password/{code}")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> ValidateResetCode(string code)
     {
+        if (Throttled("reset-code", code, HubRateLimiting.ResetCodeTries, HubRateLimiting.ResetWindow) is { } throttled)
+        {
+            return throttled;
+        }
+
         var email = await accountService.GetResetEmailAsync(code);
-        return email is null
-            ? NotFound(new ApiError("This reset link has expired or already been used. Request a new one."))
-            : Ok(new ResetCodeResponse(email));
+        if (email is null)
+        {
+            attempts?.Record("reset-code", code, HubRateLimiting.ResetWindow);
+            return NotFound(new ApiError("This reset link has expired or already been used. Request a new one."));
+        }
+
+        return Ok(new ResetCodeResponse(email));
     }
 
     [HttpPost("reset-password")]
@@ -63,9 +98,19 @@ public class AuthApiController(IAccountService accountService) : SpaApiControlle
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordViewModel model)
     {
+        if (Throttled("reset-code", model.Code, HubRateLimiting.ResetCodeTries, HubRateLimiting.ResetWindow) is { } throttled)
+        {
+            return throttled;
+        }
+
         var result = await accountService.ResetPasswordAsync(HttpContext, model);
-        return result.Succeeded
-            ? Ok(new RedirectResponse(result.RedirectUrl))
-            : BadRequest(new ApiError(result.Error!));
+        if (result.Succeeded)
+        {
+            attempts?.Reset("reset-code", model.Code);
+            return Ok(new RedirectResponse(result.RedirectUrl));
+        }
+
+        attempts?.Record("reset-code", model.Code, HubRateLimiting.ResetWindow);
+        return BadRequest(new ApiError(result.Error!));
     }
 }
