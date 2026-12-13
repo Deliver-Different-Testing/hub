@@ -8,10 +8,15 @@ public static class ForwardedHeadersExtensions
 {
     public const string TrustedNetworksSetting = "Forwarded:TrustedNetworks";
 
+    private static readonly string[] DefaultTrustedNetworks =
+    [
+        "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"
+    ];
+
     // TLS ends at the nginx ingress, so the pod sees http. OpenIddict refuses http and builds its endpoint URLs from
     // the request scheme, so take the proto the ingress forwards. Client addresses (X-Forwarded-For) are honoured only
-    // from the CIDRs in Forwarded:TrustedNetworks (the ingress/pod network, per environment); with none configured the
-    // client address is never taken from a header, because every sender would be trusted.
+    // from the CIDRs in Forwarded:TrustedNetworks; when none are configured the loopback and private ranges are trusted,
+    // so a public peer can never spoof its address.
     public static IApplicationBuilder UseIngressForwardedHeaders(this IApplicationBuilder app, IConfiguration configuration) =>
         app.UseForwardedHeaders(CreateOptions(configuration));
 
@@ -30,11 +35,16 @@ public static class ForwardedHeadersExtensions
             }
         }
 
+        var usingDefaults = networks.Count == 0;
+        if (usingDefaults)
+        {
+            networks.AddRange(DefaultTrustedNetworks.Select(System.Net.IPNetwork.Parse));
+            Log.Information("{Setting} is not set, so the default private ranges are trusted for X-Forwarded-For", TrustedNetworksSetting);
+        }
+
         var options = new ForwardedHeadersOptions
         {
-            ForwardedHeaders = networks.Count > 0
-                ? ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-                : ForwardedHeaders.XForwardedProto,
+            ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
             ForwardLimit = 1
         };
         options.KnownIPNetworks.Clear();
@@ -42,11 +52,6 @@ public static class ForwardedHeadersExtensions
         foreach (var network in networks)
         {
             options.KnownIPNetworks.Add(network);
-        }
-
-        if (networks.Count == 0)
-        {
-            Log.Warning("{Setting} is not set, so X-Forwarded-For is ignored and per-IP rate limits see the ingress address", TrustedNetworksSetting);
         }
 
         return options;

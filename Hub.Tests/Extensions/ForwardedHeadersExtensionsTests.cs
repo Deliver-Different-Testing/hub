@@ -42,8 +42,43 @@ public class ForwardedHeadersExtensionsTests
     }
 
     [Fact]
-    public async Task NoTrustedNetworks_ForwardedForIgnoredButProtoKept()
+    public async Task NoTrustedNetworks_PublicPeerForwardedHeadersIgnored()
     {
-        Assert.Equal("203.0.113.9|https", await SeenAsync(IPAddress.Parse("203.0.113.9"), null));
+        Assert.Equal("203.0.113.9|http", await SeenAsync(IPAddress.Parse("203.0.113.9"), null));
+    }
+
+    [Theory]
+    [InlineData("10.1.2.3")]
+    [InlineData("172.20.0.1")]
+    [InlineData("192.168.5.5")]
+    [InlineData("100.64.1.1")]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("fd12:3456::1")]
+    [InlineData("::ffff:10.1.2.3")]
+    public async Task NoTrustedNetworks_PrivatePeerForwardedForIsHonoured(string peer)
+    {
+        Assert.Equal("10.0.0.5|https", await SeenAsync(IPAddress.Parse(peer), null));
+    }
+
+    [Theory]
+    [InlineData("172.32.0.1")]
+    [InlineData("100.128.0.1")]
+    [InlineData("2001:db8::1")]
+    public async Task NoTrustedNetworks_PublicPeerNearPrivateRangesIsIgnored(string peer)
+    {
+        Assert.Equal($"{peer}|http", await SeenAsync(IPAddress.Parse(peer), null));
+    }
+
+    [Fact]
+    public async Task InvalidOnlyConfig_FallsBackToPrivateDefaults()
+    {
+        Assert.Equal("10.0.0.5|https", await SeenAsync(IPAddress.Parse("10.1.2.3"), "not-a-cidr"));
+    }
+
+    [Fact]
+    public async Task ExplicitConfig_OverridesDefault_PrivatePeerOutsideListIgnored()
+    {
+        Assert.Equal("10.1.2.3|http", await SeenAsync(IPAddress.Parse("10.1.2.3"), "192.0.2.0/24"));
     }
 }
