@@ -202,6 +202,8 @@ builder.Services.AddSession(options =>
 // Rate limiting: "auth" is a per-IP limit on sign-in and reset endpoints (per-account limits live in AuthAttemptLimiter),
 // "api" a per-key limit on service endpoints; see HubRateLimiting for the numbers.
 builder.Services.AddSingleton<IAuthAttemptLimiter, AuthAttemptLimiter>();
+builder.Services.AddSingleton<ICreditCardLinkNonceStore, RedisCreditCardLinkNonceStore>();
+builder.Services.AddSingleton<ICreditCardLinkValidator, CreditCardLinkValidator>();
 builder.Services.AddRateLimiter(options =>
 {
     HubRateLimiting.Configure(options);

@@ -101,11 +101,17 @@ public sealed class ApiKeyIssuer(DynamicDespatchDbContext context, IDespatchRepo
             new Claim(JwtRegisteredClaimNames.Jti, apiKeyId.ToString())
         };
 
-        return new JwtSecurityToken(
+        var audience = Environment.GetEnvironmentVariable("ApiKeyAudience") is { Length: > 0 } apiKeyAudience
+            ? apiKeyAudience
+            : Environment.GetEnvironmentVariable("Audience");
+
+        var token = new JwtSecurityToken(
             issuer: Environment.GetEnvironmentVariable("Issuer"),
-            audience: Environment.GetEnvironmentVariable("Audience"),
+            audience: audience,
             claims: claims,
             expires: DateTime.UtcNow.AddDays(7), // api never checks the lifetime; revocation is the jti row
             signingCredentials: new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256));
+        token.Header["typ"] = JwtTokenKind.ApiKey;
+        return token;
     }
 }
