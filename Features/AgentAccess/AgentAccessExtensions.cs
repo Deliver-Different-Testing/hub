@@ -105,7 +105,9 @@ public static class AgentAccessExtensions
         }
 
         // One cluster issuer behind every allow-list: its keys are needed when any of them is on, not only the MCP one.
-        var jwksOptions = new[] { mcpAssertion, adminTokens, capabilityTokens }.FirstOrDefault(o => o.Enabled) ?? mcpAssertion;
+        var tenantTokens = AgentAccessMcpAssertionOptions.Resolve(
+            settings?.ClusterIssuer, settings?.TenantServiceAccounts, "TenantsApi:Callers");
+        var jwksOptions = new[] { mcpAssertion, adminTokens, capabilityTokens, tenantTokens }.FirstOrDefault(o => o.Enabled) ?? mcpAssertion;
         services.AddSingleton<IAgentAccessClusterJwks>(provider =>
             new AgentAccessClusterJwks(jwksOptions, provider.GetRequiredService<IHttpClientFactory>()));
         services.AddHttpClient(AgentAccessClusterJwks.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10));

@@ -31,7 +31,7 @@ internal static class OauthPipelineTestHelpers
         builder.Services.AddAgentAccessOAuth("Server=unused;Database=unused;", settings);
 
         var app = builder.Build();
-        if (behindIngress) app.UseIngressForwardedHeaders();
+        if (behindIngress) app.UseIngressForwardedHeaders(builder.Configuration);
         app.UseRouting();
         app.UseAgentAccessEndpointGate();
         app.UseAuthentication();

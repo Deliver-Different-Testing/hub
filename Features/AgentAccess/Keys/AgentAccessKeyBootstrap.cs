@@ -44,7 +44,8 @@ public sealed record AgentAccessOAuthSettings(
     TimeSpan? LoadRetryDelay = null,
     TimeSpan? RecoveryDelay = null,
     TimeSpan? RecoveryMaxDelay = null,
-    IReadOnlyList<string>? CapabilityServiceAccounts = null);
+    IReadOnlyList<string>? CapabilityServiceAccounts = null,
+    IReadOnlyList<string>? TenantServiceAccounts = null);
 
 public enum AgentAccessIssuerSource { None, Configured, TenantUrl }
 

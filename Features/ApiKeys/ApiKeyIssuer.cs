@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using Hub.Features.AgentAccess.Keys;
 using Hub.Interfaces;
 using Hub.Models;
 using Hub.Shared;
@@ -17,7 +18,10 @@ namespace Hub.Features.ApiKeys;
 // The key is an HS256 JWT. Its jti is the id of a tblApiKey row in the tenant DB; api accepts the key only while that
 // row exists and is not revoked. Issuing a key revokes every older key the contact holds, in the same transaction.
 // A key made before this existed has no jti and no row: it keeps working until the contact gets a row.
-public sealed class ApiKeyIssuer(DynamicDespatchDbContext context, IDespatchRepository despatchRepository) : IApiKeyIssuer
+public sealed class ApiKeyIssuer(
+    DynamicDespatchDbContext context,
+    IDespatchRepository despatchRepository,
+    AgentAccessKeyHolder? signingKeys = null) : IApiKeyIssuer
 {
     public async Task<IssuedApiKey> IssueAsync(ApiKeySubject subject, string createdBy, string createdVia,
         CancellationToken cancellationToken = default)
@@ -76,21 +80,31 @@ public sealed class ApiKeyIssuer(DynamicDespatchDbContext context, IDespatchRepo
         await transaction.CommitAsync(cancellationToken);
     }
 
-    private static JwtSecurityToken CreateToken(ApiKeySubject subject, string subAccounts, Guid apiKeyId)
+    private JwtSecurityToken CreateToken(ApiKeySubject subject, string subAccounts, Guid apiKeyId)
     {
         var signingKey = new SymmetricSecurityKey(
             Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("JWTSecretKey") ?? string.Empty));
 
-        var sensitiveClaims = JsonSerializer.Serialize(new
-        {
-            ClientId = subject.ClientId.ToString(),
-            SubAccounts = subAccounts,
-            ContactId = subject.ContactId.ToString(),
-            TenantId = subject.TenantId.ToString(),
-            subject.Connection,
-            TimeZone = subject.TimeZone,
-            subject.TenantCode
-        });
+        var sensitiveClaims = ApiKeySigning.OmitConnection
+            ? JsonSerializer.Serialize(new
+            {
+                ClientId = subject.ClientId.ToString(),
+                SubAccounts = subAccounts,
+                ContactId = subject.ContactId.ToString(),
+                TenantId = subject.TenantId.ToString(),
+                TimeZone = subject.TimeZone,
+                subject.TenantCode
+            })
+            : JsonSerializer.Serialize(new
+            {
+                ClientId = subject.ClientId.ToString(),
+                SubAccounts = subAccounts,
+                ContactId = subject.ContactId.ToString(),
+                TenantId = subject.TenantId.ToString(),
+                subject.Connection,
+                TimeZone = subject.TimeZone,
+                subject.TenantCode
+            });
         var encryptedClaims = ClaimsCipher.Encrypt(sensitiveClaims,
             Environment.GetEnvironmentVariable("ClaimsKey") ?? string.Empty);
 
@@ -101,11 +115,19 @@ public sealed class ApiKeyIssuer(DynamicDespatchDbContext context, IDespatchRepo
             new Claim(JwtRegisteredClaimNames.Jti, apiKeyId.ToString())
         };
 
-        return new JwtSecurityToken(
+        var audience = Environment.GetEnvironmentVariable("ApiKeyAudience") is { Length: > 0 } apiKeyAudience
+            ? apiKeyAudience
+            : Environment.GetEnvironmentVariable("Audience");
+
+        var token = new JwtSecurityToken(
             issuer: Environment.GetEnvironmentVariable("Issuer"),
-            audience: Environment.GetEnvironmentVariable("Audience"),
+            audience: audience,
             claims: claims,
             expires: DateTime.UtcNow.AddDays(7), // api never checks the lifetime; revocation is the jti row
-            signingCredentials: new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256));
+            signingCredentials: ApiKeySigning.SigningKey(signingKeys) is { } rsa
+                ? new SigningCredentials(rsa, SecurityAlgorithms.RsaSha256)
+                : new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256));
+        token.Header["typ"] = JwtTokenKind.ApiKey;
+        return token;
     }
 }
