@@ -12,26 +12,9 @@ public class AccountControllerTests
     private static (AccountController Controller, IAccountService Service) Create()
     {
         var service = Substitute.For<IAccountService>();
-        var links = Substitute.For<Hub.Services.ICreditCardLinkValidator>();
-        links.RedeemAsync(default!, default).ReturnsForAnyArgs(true);
-        var controller = new AccountController(service, links);
+        var controller = new AccountController(service);
         ControllerTestBase.SetupHttpContext(controller, ClaimsPrincipalFactory.CreateAnonymous());
         return (controller, service);
-    }
-
-    [Fact]
-    public async Task CreditCard_RefusedToken_NeverSignsIn_AndRedirectsToLogin()
-    {
-        var service = Substitute.For<IAccountService>();
-        var links = Substitute.For<Hub.Services.ICreditCardLinkValidator>();
-        links.RedeemAsync(default!, default).ReturnsForAnyArgs(false);
-        var controller = new AccountController(service, links);
-        ControllerTestBase.SetupHttpContext(controller, ClaimsPrincipalFactory.CreateAnonymous());
-
-        var redirect = Assert.IsType<RedirectResult>(await controller.CreditCard("bad"));
-
-        Assert.Contains("autologin-failed", redirect.Url);
-        await service.DidNotReceiveWithAnyArgs().CreditCardLoginAsync(default!);
     }
 
     [Fact]

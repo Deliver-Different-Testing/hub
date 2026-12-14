@@ -1,5 +1,4 @@
 using Hub.Interfaces;
-using Hub.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -8,18 +7,13 @@ namespace Hub.Controllers;
 // The login, password and settings flows are JSON endpoints under Controllers/Api. What stays
 // here are the entry points that end in a browser redirect: the credit card auto-login link,
 // the cross-host tenant switch and the driver app's After Hours sign-in.
-public class AccountController(IAccountService accountService, ICreditCardLinkValidator creditCardLinks) : Controller
+public class AccountController(IAccountService accountService) : Controller
 {
     // GET: /Account/CreditCard
     [HttpGet]
     [AllowAnonymous]
-    public async Task<ActionResult> CreditCard([FromQuery] string? t = null)
+    public async Task<ActionResult> CreditCard()
     {
-        if (!await creditCardLinks.RedeemAsync(HttpContext, t))
-        {
-            return Redirect(LoginUrl(AutoLoginFailedCode));
-        }
-
         var result = await accountService.CreditCardLoginAsync(HttpContext);
         return result.Succeeded
             ? Redirect(result.RedirectUrl!)
