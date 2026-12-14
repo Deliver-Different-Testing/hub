@@ -128,103 +128,6 @@ public class AccountService(
         return AuthResult.Redirect(AsureBookingRedirect(model.Email, masterUser.CurrentTenant.Code) ?? HomeUrl);
     }
 
-    // Ad-click ids and the GA cross-domain linker value, passed from urgent.co.nz so the booking page's
-    // GTM can attribute the booking. Nothing else from the request is forwarded.
-    private static readonly string[] AttributionParamNames = ["gclid", "gbraid", "wbraid", "_gl"];
-    private static readonly Regex AttributionValue = new(@"^[A-Za-z0-9_.*\-]{1,512}\z", RegexOptions.Compiled);
-
-    private static string WithAttributionParams(string bookingUrl, IQueryCollection query)
-    {
-        var forwarded = AttributionParamNames
-            .Select(name => (name, value: query[name].ToString()))
-            .Where(p => AttributionValue.IsMatch(p.value))
-            .Select(p => $"{p.name}={p.value}")
-            .ToList();
-
-        if (forwarded.Count == 0 || !Uri.TryCreate(bookingUrl, UriKind.Absolute, out var uri))
-        {
-            return bookingUrl;
-        }
-
-        // The host comes only from TenantURL; values are limited to URL-safe characters, so no escaping is needed.
-        var builder = new UriBuilder(uri);
-        var existing = builder.Query.TrimStart('?');
-        builder.Query = string.Join('&', existing.Length > 0 ? forwarded.Prepend(existing) : forwarded);
-        return builder.Uri.AbsoluteUri;
-    }
-
-    public async Task<AuthResult> CreditCardLoginAsync(HttpContext httpContext)
-    {
-        var presetEmail = Environment.GetEnvironmentVariable("CreditCardEmail") ?? string.Empty;
-        var presetPassword = Environment.GetEnvironmentVariable("CreditCardPassword") ?? string.Empty;
-
-        if (string.IsNullOrEmpty(presetEmail) || string.IsNullOrEmpty(presetPassword))
-        {
-            Log.Warning("Credit card auto-login credentials not configured in environment variables");
-            return AuthResult.Failure("Auto-login not configured.");
-        }
-
-        const string manualLogin = "Couldn't log you in automatically. Log in below.";
-
-        // Get user by email and login type
-        var masterUser = await authenticationRepository.GetUserByEmailAsync(presetEmail, false);
-
-        if (masterUser == null)
-        {
-            Log.Warning("Credit card auto-login failed: user {ModelEmail} not found", presetEmail);
-            return AuthResult.Failure(manualLogin);
-        }
-
-        if (masterUser.CurrentTenant == null)
-        {
-            Log.Warning("Credit card auto-login failed: Current Tenant Not Set for user {ModelEmail}", presetEmail);
-            return AuthResult.Failure(manualLogin);
-        }
-
-        if (!VerifyPassword(presetPassword, masterUser.Salt, masterUser.Password, masterUser.IsLegacyHash))
-        {
-            Log.Warning("Credit card auto-login failed: Invalid password for {ModelEmail}", presetEmail);
-            return AuthResult.Failure(manualLogin);
-        }
-
-        if (masterUser.IsLegacyHash)
-        {
-            await UpgradeLegacyHashAsync(masterUser, presetPassword);
-        }
-
-        SetTenantConnectionString(masterUser.CurrentTenant.Dbconnection);
-
-        var accountsMode = await despatchRepository.GetAccountsModeAsync();
-
-        var user = await despatchRepository.FetchUserByUsernameAsync(presetEmail);
-
-        if (user == null)
-        {
-            Log.Warning("Credit card auto-login failed: Despatch user {ModelEmail} not found", presetEmail);
-            return AuthResult.Failure(manualLogin);
-        }
-
-        await despatchRepository.UpdateUserAccessedAsync(user.UcctId, false, masterUser.CurrentTenant.TenantId);
-
-        var claims = GenerateClaims(
-            BuildStaffClaimsInput(masterUser, user, accountsMode, rememberMe: false, presetEmail));
-
-        await SignInUserAsync(httpContext, claims, false);
-
-        Log.Information("Credit card user {ModelEmail} auto-logged in successfully", presetEmail);
-
-        var tenantUrl = Environment.GetEnvironmentVariable("TenantURL");
-        if (string.IsNullOrEmpty(tenantUrl))
-        {
-            return AuthResult.Redirect(HomeUrl);
-        }
-
-        var bookingUrl = WithAttributionParams(tenantUrl.Replace("app_name", "booking"), httpContext.Request.Query);
-        Log.Information("Redirecting user {ModelEmail} to booking app with creca param: {BookingUrl}", presetEmail,
-            bookingUrl);
-        return AuthResult.Redirect(bookingUrl);
-    }
-
     public async Task<string?> GetResetEmailAsync(string? code)
     {
         if (string.IsNullOrEmpty(code))
@@ -467,7 +370,7 @@ public class AccountService(
     ];
 
     // Single source of truth for STAFF (non-courier) login claims. Every staff
-    // auth path — Login, CreditCard, ResetPassword, UpdateCurrentTenant,
+    // auth path — Login, ResetPassword, UpdateCurrentTenant,
     // AcceptTenantSwitchToken — funnels through here so the claim set can't
     // drift between them. (It previously had: AcceptTenantSwitchToken silently
     // omitted IsNetworkPartner.) The courier path builds its own minimal

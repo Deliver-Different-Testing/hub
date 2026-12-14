@@ -45,7 +45,6 @@ export default defineConfig({
             /^\/diagnostics/,
             /^\/Account\/AcceptTenantSwitchToken/,
             /^\/Account\/AcceptCourierAppToken/,
-            /^\/Account\/CreditCard/,
             /^\/images/,
             // The AI-app connect pages: the server's frame-ancestors / no-store headers must apply, not a precached shell.
             /^\/agent-access/,
@@ -69,7 +68,6 @@ export default defineConfig({
       '/connect': backend,
       '/Account/AcceptTenantSwitchToken': backend,
       '/Account/AcceptCourierAppToken': backend,
-      '/Account/CreditCard': backend,
       '/images': backend,
       '/health': backend,
     },

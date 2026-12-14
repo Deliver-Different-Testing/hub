@@ -124,6 +124,20 @@ public sealed class SpaPipelineTests : IClassFixture<HubFactory>
 
     private static bool IsSpaShell(string body) => body.Contains(HubFactory.IndexMarker);
 
+    [Theory]
+    [InlineData("/Account/CreditCard")]
+    [InlineData("/Account/CreditCard?t=anything")]
+    public async Task Retired_credit_card_link_is_404_and_signs_nobody_in(string path)
+    {
+        var client = _factory.CreateSpaClient();
+
+        var response = await client.GetAsync(path, Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.False(response.Headers.Contains("Set-Cookie"));
+        Assert.False(IsSpaShell(await BodyAsync(response)));
+    }
+
     // ---- 401 not 302 ----
 
     [Theory]

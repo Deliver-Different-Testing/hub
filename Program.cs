@@ -202,8 +202,6 @@ builder.Services.AddSession(options =>
 // Rate limiting: "auth" is a per-IP limit on sign-in and reset endpoints (per-account limits live in AuthAttemptLimiter),
 // "api" a per-key limit on service endpoints; see HubRateLimiting for the numbers.
 builder.Services.AddSingleton<IAuthAttemptLimiter, AuthAttemptLimiter>();
-builder.Services.AddSingleton<ICreditCardLinkNonceStore, RedisCreditCardLinkNonceStore>();
-builder.Services.AddSingleton<ICreditCardLinkValidator, CreditCardLinkValidator>();
 builder.Services.AddRateLimiter(options =>
 {
     HubRateLimiting.Configure(options);
@@ -271,8 +269,10 @@ app.MapControllerRoute(
 // An unknown API path is a 404, never the SPA shell. The literal prefix outranks the catch-all below.
 app.MapFallback("/api/{**path}", () => Results.NotFound(new ApiError("Not found.")));
 
+app.MapFallback("/Account/CreditCard", () => Results.NotFound());
+
 // Every other path that is not a file belongs to the React router, including the AI-app connect pages under
-// /agent-access. MVC routes (Account/CreditCard, Account/AcceptTenantSwitchToken, /connect/authorize) and the
+// /agent-access. MVC routes (Account/AcceptTenantSwitchToken, /connect/authorize) and the
 // middleware endpoints match first.
 app.MapFallbackToFile("{*path:nonfile}", "index.html", staticFileOptions);
 
