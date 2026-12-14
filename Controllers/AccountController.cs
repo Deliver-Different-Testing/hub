@@ -6,9 +6,26 @@ using Microsoft.AspNetCore.Mvc;
 namespace Hub.Controllers;
 
 // The login, password and settings flows are JSON endpoints under Controllers/Api. What stays
-// here are the entry points that end in a browser redirect: the cross-host tenant switch and the driver app's After Hours sign-in.
-public class AccountController(IAccountService accountService) : Controller
+// here are the entry points that end in a browser redirect: the credit card auto-login link,
+// the cross-host tenant switch and the driver app's After Hours sign-in.
+public class AccountController(IAccountService accountService, ICreditCardLinkValidator creditCardLinks) : Controller
 {
+    // GET: /Account/CreditCard
+    [HttpGet]
+    [AllowAnonymous]
+    public async Task<ActionResult> CreditCard([FromQuery] string? t = null)
+    {
+        if (!await creditCardLinks.RedeemAsync(HttpContext, t))
+        {
+            return Redirect(LoginUrl(AutoLoginFailedCode));
+        }
+
+        var result = await accountService.CreditCardLoginAsync(HttpContext);
+        return result.Succeeded
+            ? Redirect(result.RedirectUrl!)
+            : Redirect(LoginUrl(AutoLoginFailedCode));
+    }
+
     // The login page maps known codes to its own copy; the detailed reason is already logged by the service.
     private const string AutoLoginFailedCode = "autologin-failed";
 

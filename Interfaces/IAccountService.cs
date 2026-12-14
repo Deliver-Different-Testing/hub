@@ -33,6 +33,7 @@ public interface IAccountService
 {
     Task<AuthResult> LoginAsync(HttpContext httpContext, LoginViewModel model, string? localReturnUrl);
 
+    Task<AuthResult> CreditCardLoginAsync(HttpContext httpContext);
 
     Task<ForgotPasswordOutcome> ForgotPasswordAsync(string email, string recaptchaToken);
 

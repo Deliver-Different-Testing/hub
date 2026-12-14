@@ -12,7 +12,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import { navigateTo } from '../lib/navigate';
 import { EMAIL_ERROR, isValidEmail } from '../lib/email';
 
-// `?error=` carries a code from a server redirect (Account/AcceptCourierAppToken). Only these messages are
+// `?error=` carries a code from a server redirect (Account/CreditCard). Only these messages are
 // ever shown; any other value is ignored so a crafted link can't put its own text on this page.
 const LOGIN_ERRORS: Record<string, string> = {
   'autologin-failed': "Couldn't log you in automatically. Log in below.",
