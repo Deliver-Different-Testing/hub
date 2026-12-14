@@ -1,0 +1,28 @@
+# Not applied by the auto-deploy pipeline. Operators apply it per Hub namespace after checking the labels below.
+# Hub's pod port accepts traffic only from the ingress controller and from namespaces that hold a registered
+# tenants-API caller (TenantsApi:Callers or TenantsApi:NamespacePrefixes). X-Forwarded-* is then only ever set by the ingress, which is what
+# Forwarded:TrustedNetworks (see ForwardedHeadersExtensions) relies on.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hub-restrict-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: hub
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              dfrnt.io/hub-tenants-caller: "true"
+      ports:
+        - protocol: TCP
+          port: 8080
