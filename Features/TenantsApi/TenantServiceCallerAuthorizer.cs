@@ -28,7 +28,7 @@ public sealed partial record TenantServiceCallerOptions(
 {
     public const string ConfigSection = "TenantsApi";
 
-    public static readonly string[] DefaultNamespacePrefixes = ["integration-manager-788-", "dfrntcrm-840-"];
+    public static readonly string[] DefaultNamespacePrefixes = ["integration-manager-788-", "dfrntcrm-840-", "despatchweb-594-"];
 
     private const string SubjectPrefix = "system:serviceaccount:";
 

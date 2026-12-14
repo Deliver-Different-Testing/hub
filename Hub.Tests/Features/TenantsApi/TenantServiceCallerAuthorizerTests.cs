@@ -37,7 +37,7 @@ public class TenantServiceCallerAuthorizerTests : IDisposable
                 AgentAccessMcpAssertionOptions.Resolve(Cluster, [ImOne, "system:serviceaccount:im-2-*"], "TenantsApi:Callers")),
             new StaticJwks());
 
-    private static readonly string[] Prefixes = ["integration-manager-788-", "dfrntcrm-840-"];
+    private static readonly string[] Prefixes = ["integration-manager-788-", "dfrntcrm-840-", "despatchweb-594-"];
 
     private static TenantServiceCallerAuthorizer CreateNamespaced(bool allowSharedKey = true)
     {
@@ -76,7 +76,18 @@ public class TenantServiceCallerAuthorizerTests : IDisposable
         Assert.Equal(TenantCallerDecision.Allowed,
             await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:dfrntcrm-840-Crossroads-production:crm"), null, null, 3));
 
+    [Fact]
+    public async Task DespatchwebNamespace_IsAllowedForItsTenant() =>
+        Assert.Equal(TenantCallerDecision.Allowed,
+            await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:despatchweb-594-cheetah-prod:despatchweb"), null, null, 1));
+
+    [Fact]
+    public async Task DespatchwebNamespace_CannotReadAnotherTenant() =>
+        Assert.Equal(TenantCallerDecision.Forbidden,
+            await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:despatchweb-594-cheetah-prod:despatchweb"), null, null, 3));
+
     [Theory]
+    [InlineData("system:serviceaccount:despatchweb-594-staging:despatchweb")]
     [InlineData("system:serviceaccount:integration-manager-788-staging:im")]
     [InlineData("system:serviceaccount:dfrntcrm-840-production:crm")]
     [InlineData("system:serviceaccount:integration-manager-788-cheetah:im")]
