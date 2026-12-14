@@ -1,6 +1,7 @@
 using Hub.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Hub.Controllers;
 
@@ -12,6 +13,7 @@ public class AccountController(IAccountService accountService) : Controller
     // GET: /Account/CreditCard
     [HttpGet]
     [AllowAnonymous]
+    [EnableRateLimiting(Hub.Features.RateLimiting.HubRateLimiting.AuthPolicy)]
     public async Task<ActionResult> CreditCard()
     {
         var result = await accountService.CreditCardLoginAsync(HttpContext);
