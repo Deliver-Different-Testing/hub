@@ -6,6 +6,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using NSubstitute;
 
 namespace Hub.Tests.Features.TenantsApi;
 
@@ -35,6 +36,78 @@ public class TenantServiceCallerAuthorizerTests : IDisposable
                 ],
                 AgentAccessMcpAssertionOptions.Resolve(Cluster, [ImOne, "system:serviceaccount:im-2-*"], "TenantsApi:Callers")),
             new StaticJwks());
+
+    private static readonly string[] Prefixes = ["integration-manager-788-", "dfrntcrm-840-"];
+
+    private static TenantServiceCallerAuthorizer CreateNamespaced(bool allowSharedKey = true)
+    {
+        var codes = Substitute.For<ITenantCodeLookup>();
+        codes.GetCodeAsync(1).Returns("cheetah");
+        codes.GetCodeAsync(2).Returns("gold-black");
+        codes.GetCodeAsync(3).Returns("crossroads");
+        codes.GetCodeAsync(4).Returns("");
+        return new TenantServiceCallerAuthorizer(
+            new TenantServiceCallerOptions(
+                allowSharedKey,
+                [new TenantCallerRegistration { ServiceAccount = ImOne, TenantIds = [1] }],
+                AgentAccessMcpAssertionOptions.Resolve(Cluster, TenantServiceCallerOptions.AllowList([ImOne], Prefixes), "TenantsApi:Callers"),
+                Prefixes),
+            new StaticJwks(),
+            codes);
+    }
+
+    [Fact]
+    public async Task NamespaceForTenant_IsAllowed() =>
+        Assert.Equal(TenantCallerDecision.Allowed,
+            await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:integration-manager-788-cheetah-prod:im"), null, null, 1));
+
+    [Fact]
+    public async Task NamespaceForTenant_CannotReadAnotherTenant() =>
+        Assert.Equal(TenantCallerDecision.Forbidden,
+            await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:integration-manager-788-cheetah-prod:im"), null, null, 3));
+
+    [Fact]
+    public async Task HyphenatedTenantCode_IsAllowed() =>
+        Assert.Equal(TenantCallerDecision.Allowed,
+            await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:integration-manager-788-gold-black-staging:im"), null, null, 2));
+
+    [Fact]
+    public async Task DfrntcrmNamespace_IsAllowedForItsTenant() =>
+        Assert.Equal(TenantCallerDecision.Allowed,
+            await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:dfrntcrm-840-Crossroads-production:crm"), null, null, 3));
+
+    [Theory]
+    [InlineData("system:serviceaccount:integration-manager-788-staging:im")]
+    [InlineData("system:serviceaccount:dfrntcrm-840-production:crm")]
+    [InlineData("system:serviceaccount:integration-manager-788-cheetah:im")]
+    [InlineData("system:serviceaccount:integration-manager-788-cheetah-dev:im")]
+    public async Task DefaultTenantOrNoEnvironmentNamespace_IsForbidden(string subject) =>
+        Assert.Equal(TenantCallerDecision.Forbidden,
+            await CreateNamespaced().AuthorizeAsync(Bearer(subject), null, null, 1));
+
+    [Fact]
+    public async Task WrongPrefix_IsUnauthorized() =>
+        Assert.Equal(TenantCallerDecision.Unauthorized,
+            await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:other-1-cheetah-prod:im"), null, null, 1));
+
+    [Fact]
+    public async Task UnknownTenantOrMissingCode_IsForbidden()
+    {
+        var sut = CreateNamespaced();
+        var bearer = Bearer("system:serviceaccount:integration-manager-788-cheetah-prod:im");
+        Assert.Equal(TenantCallerDecision.Forbidden, await sut.AuthorizeAsync(bearer, null, null, 99));
+        Assert.Equal(TenantCallerDecision.Forbidden, await sut.AuthorizeAsync(bearer, null, null, 4));
+    }
+
+    [Fact]
+    public async Task ExplicitCaller_StillWorksWithNamespaceLookup() =>
+        Assert.Equal(TenantCallerDecision.Allowed,
+            await CreateNamespaced().AuthorizeAsync(Bearer(ImOne), null, null, 1));
+
+    [Fact]
+    public async Task ForbiddenNamespaceBearer_IsNotRescuedBySharedKey() =>
+        Assert.Equal(TenantCallerDecision.Forbidden,
+            await CreateNamespaced().AuthorizeAsync(Bearer("system:serviceaccount:integration-manager-788-cheetah-prod:im"), Key, null, 3));
 
     private static string Bearer(string subject, string audience = TenantServiceCallerAuthorizer.Audience) =>
         "Bearer " + new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor

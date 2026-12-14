@@ -1,5 +1,7 @@
 using Hub.Features.AgentAccess.Grants;
 using Hub.Features.AgentAccess.Oauth;
+using System.Text.RegularExpressions;
+using Hub.Interfaces;
 using Hub.Shared;
 using Serilog;
 
@@ -18,22 +20,69 @@ public sealed class TenantCallerRegistration
             : string.Equals(ServiceAccount, subject, StringComparison.Ordinal));
 }
 
-public sealed record TenantServiceCallerOptions(
+public sealed partial record TenantServiceCallerOptions(
     bool AllowSharedKey,
     IReadOnlyList<TenantCallerRegistration> Callers,
-    AgentAccessMcpAssertionOptions Tokens)
+    AgentAccessMcpAssertionOptions Tokens,
+    IReadOnlyList<string>? NamespacePrefixes = null)
 {
     public const string ConfigSection = "TenantsApi";
 
-    public static TenantServiceCallerOptions KeyOnly { get; } = new(true, [], AgentAccessMcpAssertionOptions.Disabled);
+    public static readonly string[] DefaultNamespacePrefixes = ["integration-manager-788-", "dfrntcrm-840-"];
+
+    private const string SubjectPrefix = "system:serviceaccount:";
+
+    public static TenantServiceCallerOptions KeyOnly { get; } = new(true, [], AgentAccessMcpAssertionOptions.Disabled, []);
+
+    /// <summary>Subject patterns the token validator accepts: every registered caller plus each namespace prefix.</summary>
+    public static IEnumerable<string> AllowList(IEnumerable<string> callers, IEnumerable<string> prefixes) =>
+        callers.Concat(prefixes.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => $"{SubjectPrefix}{p.Trim()}*"));
+
+    /// <summary>The tenant code carried by the caller's namespace (after a configured prefix, before the environment suffix), or null.</summary>
+    public string? NamespaceTenantCode(string subject)
+    {
+        if (!subject.StartsWith(SubjectPrefix, StringComparison.Ordinal)) return null;
+        var rest = subject[SubjectPrefix.Length..];
+        var colon = rest.IndexOf(':');
+        if (colon <= 0) return null;
+        var ns = rest[..colon];
+        foreach (var raw in NamespacePrefixes ?? [])
+        {
+            var prefix = raw?.Trim();
+            if (string.IsNullOrEmpty(prefix) || !ns.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            var match = NamespaceTail().Match(ns[prefix.Length..]);
+            if (match.Success) return match.Groups["code"].Value;
+        }
+
+        return null;
+    }
+
+    [GeneratedRegex("^(?<code>.+)-(staging|prod|production)$", RegexOptions.CultureInvariant)]
+    private static partial Regex NamespaceTail();
 
     public static TenantServiceCallerOptions FromConfiguration(IConfiguration configuration)
     {
         var callers = configuration.GetSection($"{ConfigSection}:Callers").Get<List<TenantCallerRegistration>>() ?? [];
         var allowSharedKey = configuration.GetValue($"{ConfigSection}:AllowSharedKey", true);
+        var prefixes = configuration.GetSection($"{ConfigSection}:NamespacePrefixes").Get<string[]>() ?? DefaultNamespacePrefixes;
         var tokens = AgentAccessMcpAssertionOptions.Resolve(
-            configuration["AgentAccess:ClusterIssuer"], callers.Select(c => c.ServiceAccount), $"{ConfigSection}:Callers");
-        return new TenantServiceCallerOptions(allowSharedKey, callers, tokens);
+            configuration["AgentAccess:ClusterIssuer"], AllowList(callers.Select(c => c.ServiceAccount), prefixes), $"{ConfigSection}:Callers");
+        return new TenantServiceCallerOptions(allowSharedKey, callers, tokens, prefixes);
+    }
+}
+
+public interface ITenantCodeLookup
+{
+    Task<string?> GetCodeAsync(int tenantId);
+}
+
+public sealed class TenantCodeLookup(IServiceScopeFactory scopes) : ITenantCodeLookup
+{
+    public async Task<string?> GetCodeAsync(int tenantId)
+    {
+        using var scope = scopes.CreateScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IAuthenticationRepository>();
+        return (await repository.GetTenantByIdAsync(tenantId))?.Code;
     }
 }
 
@@ -46,19 +95,30 @@ public interface ITenantServiceCallerAuthorizer
 }
 
 /// <summary>
-/// Decides whether a caller of the tenant-directory endpoints may read one tenant. A bearer token is an
+/// Decides whether a caller of the tenant-directory endpoints may read one tenant. A service account may read the tenant
+/// whose Code its namespace carries (TenantsApi:NamespacePrefixes; namespace "prefix + code + -staging|-prod|-production")
+/// or any tenant registered for it in TenantsApi:Callers. A bearer token is an
 /// attempt at the service-account path and is never rescued by the shared key. An X-Tenant-Key header carries
 /// a key derived from PartnerDirectoryApiKey for that one tenant (see TenantApiKey and tools/Get-TenantApiKey.ps1),
 /// is checked against the tenant id in the route and is likewise never rescued by the shared key; the shared key stays only
 /// as a flagged transition path (TenantsApi:AllowSharedKey) and logs a deprecation line on each use.
 /// </summary>
-public sealed class TenantServiceCallerAuthorizer(TenantServiceCallerOptions options, IAgentAccessClusterJwks? jwks)
+public sealed class TenantServiceCallerAuthorizer(TenantServiceCallerOptions options, IAgentAccessClusterJwks? jwks, ITenantCodeLookup? tenantCodes = null)
     : ITenantServiceCallerAuthorizer
 {
     public const string Audience = "dfrnt-hub-tenants";
 
     private readonly AgentAccessServiceTokenValidator? _tokens =
         jwks is null ? null : new AgentAccessServiceTokenValidator(options.Tokens, jwks, Audience, "Tenants API");
+
+    private async Task<bool> NamespaceOwnsTenantAsync(string caller, int tenantId)
+    {
+        var code = options.NamespaceTenantCode(caller);
+        if (code is null || tenantCodes is null) return false;
+
+        var tenantCode = await tenantCodes.GetCodeAsync(tenantId);
+        return !string.IsNullOrWhiteSpace(tenantCode) && string.Equals(code, tenantCode, StringComparison.OrdinalIgnoreCase);
+    }
 
     public async Task<TenantCallerDecision> AuthorizeAsync(
         string? authorization, string? apiKey, string? tenantKey, int tenantId, CancellationToken cancellationToken = default)
@@ -71,7 +131,8 @@ public sealed class TenantServiceCallerAuthorizer(TenantServiceCallerOptions opt
                 return TenantCallerDecision.Unauthorized;
             }
 
-            var allowed = options.Callers.Any(c => c.Matches(caller) && c.TenantIds.Contains(tenantId));
+            var allowed = options.Callers.Any(c => c.Matches(caller) && c.TenantIds.Contains(tenantId))
+                || await NamespaceOwnsTenantAsync(caller, tenantId);
             if (!allowed)
             {
                 Log.Warning("Tenants API: {Caller} is not registered for tenant {TenantId}", caller, tenantId);

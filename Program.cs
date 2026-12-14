@@ -94,10 +94,13 @@ builder.Services.AddAgentAccessOAuth(
         McpServiceAccounts: builder.Configuration.GetSection("AgentAccess:McpServiceAccounts").Get<string[]>(),
         AdminServiceAccounts: builder.Configuration.GetSection("AgentAccess:AdminServiceAccounts").Get<string[]>(),
         CapabilityServiceAccounts: builder.Configuration.GetSection("AgentAccess:CapabilityServiceAccounts").Get<string[]>(),
-        TenantServiceAccounts: tenantCallerOptions.Callers.Select(c => c.ServiceAccount).ToList()));
+        TenantServiceAccounts: TenantServiceCallerOptions.AllowList(
+            tenantCallerOptions.Callers.Select(c => c.ServiceAccount), tenantCallerOptions.NamespacePrefixes ?? []).ToList()));
 builder.Services.AddSingleton(tenantCallerOptions);
+builder.Services.AddSingleton<ITenantCodeLookup, TenantCodeLookup>();
 builder.Services.AddSingleton<ITenantServiceCallerAuthorizer>(provider => new TenantServiceCallerAuthorizer(
-    provider.GetRequiredService<TenantServiceCallerOptions>(), provider.GetRequiredService<IAgentAccessClusterJwks>()));
+    provider.GetRequiredService<TenantServiceCallerOptions>(), provider.GetRequiredService<IAgentAccessClusterJwks>(),
+    provider.GetRequiredService<ITenantCodeLookup>()));
 if (tenantCallerOptions.AllowSharedKey)
 {
     Log.Warning("Tenants API still accepts the shared PartnerDirectoryApiKey (TenantsApi:AllowSharedKey); it is deprecated");
