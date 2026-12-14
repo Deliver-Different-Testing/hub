@@ -18,6 +18,7 @@ public static class HubRateLimiting
     public const int ResetPerEmail = 5;
     public static readonly TimeSpan ResetWindow = TimeSpan.FromHours(1);
     public const int ResetCodeTries = 5;
+    public const int ResetCodeTriesPerAddress = 20;
     public const int AuthPerIpPerMinute = 30;
     public const int ApiPerKeyPerMinute = 120;
     public const int ApiPerIpPerMinute = 600;

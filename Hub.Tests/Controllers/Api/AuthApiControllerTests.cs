@@ -87,6 +87,42 @@ public class AuthApiControllerTests
         Assert.Equal(429, Assert.IsType<ObjectResult>(await controller.ResetPassword(model)).StatusCode);
     }
 
+    [Fact]
+    public async Task ValidateResetCode_ManyDifferentGuessesFromOneAddress_Returns429()
+    {
+        var (controller, service) = CreateLimited();
+        service.GetResetEmailAsync(null!).ReturnsForAnyArgs((string?)null);
+        for (var i = 0; i < Hub.Features.RateLimiting.HubRateLimiting.ResetCodeTriesPerAddress; i++)
+            await controller.ValidateResetCode("guess" + i);
+
+        Assert.Equal(429, Assert.IsType<ObjectResult>(await controller.ValidateResetCode("fresh")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ResetPassword_ManyDifferentGuessesFromOneAddress_Returns429()
+    {
+        var (controller, service) = CreateLimited();
+        service.ResetPasswordAsync(null!, null!).ReturnsForAnyArgs(AuthResult.Failure("expired"));
+        for (var i = 0; i < Hub.Features.RateLimiting.HubRateLimiting.ResetCodeTriesPerAddress; i++)
+            await controller.ResetPassword(new ResetPasswordViewModel { Code = "guess" + i, Password = "Abcdef1!x", ConfirmPassword = "Abcdef1!x" });
+
+        var fresh = new ResetPasswordViewModel { Code = "fresh", Password = "Abcdef1!x", ConfirmPassword = "Abcdef1!x" };
+        Assert.Equal(429, Assert.IsType<ObjectResult>(await controller.ResetPassword(fresh)).StatusCode);
+    }
+
+    [Fact]
+    public void AuthViewModels_RejectOversizeEmailAndCode()
+    {
+        static bool Valid(object m) => System.ComponentModel.DataAnnotations.Validator.TryValidateObject(
+            m, new System.ComponentModel.DataAnnotations.ValidationContext(m), [], true);
+        var longEmail = new string('a', 250) + "@x.com";
+
+        Assert.False(Valid(new LoginViewModel { Email = longEmail, Password = "x" }));
+        Assert.False(Valid(new ForgotPasswordViewModel { Email = longEmail }));
+        Assert.False(Valid(new ResetPasswordViewModel { Code = new string('c', 65), Password = "Abcdef1!x", ConfirmPassword = "Abcdef1!x" }));
+        Assert.True(Valid(new ResetPasswordViewModel { Code = new string('c', 64), Password = "Abcdef1!x", ConfirmPassword = "Abcdef1!x" }));
+    }
+
     // ---- login ----
 
     [Fact]

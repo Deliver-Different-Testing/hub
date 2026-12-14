@@ -10,6 +10,20 @@ namespace Hub.Controllers.Api;
 [Route("api/auth")]
 public class AuthApiController(IAccountService accountService, IAuthAttemptLimiter? attempts = null) : SpaApiControllerBase
 {
+    private string Client => HubRateLimiting.ClientKey(HttpContext);
+
+    private IActionResult? ThrottledResetCode(string code)
+    {
+        return Throttled("reset-code", code, HubRateLimiting.ResetCodeTries, HubRateLimiting.ResetWindow)
+            ?? Throttled("reset-code-ip", Client, HubRateLimiting.ResetCodeTriesPerAddress, HubRateLimiting.ResetWindow);
+    }
+
+    private void RecordResetCodeFailure(string code)
+    {
+        attempts?.Record("reset-code", code, HubRateLimiting.ResetWindow);
+        attempts?.Record("reset-code-ip", Client, HubRateLimiting.ResetWindow);
+    }
+
     private IActionResult? Throttled(string bucket, string key, int limit, TimeSpan window)
     {
         if (attempts?.RetryAfter(bucket, key, limit, window) is not { } wait) return null;
@@ -78,7 +92,7 @@ public class AuthApiController(IAccountService accountService, IAuthAttemptLimit
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> ValidateResetCode(string code)
     {
-        if (Throttled("reset-code", code, HubRateLimiting.ResetCodeTries, HubRateLimiting.ResetWindow) is { } throttled)
+        if (ThrottledResetCode(code) is { } throttled)
         {
             return throttled;
         }
@@ -86,7 +100,7 @@ public class AuthApiController(IAccountService accountService, IAuthAttemptLimit
         var email = await accountService.GetResetEmailAsync(code);
         if (email is null)
         {
-            attempts?.Record("reset-code", code, HubRateLimiting.ResetWindow);
+            RecordResetCodeFailure(code);
             return NotFound(new ApiError("This reset link has expired or already been used. Request a new one."));
         }
 
@@ -98,7 +112,7 @@ public class AuthApiController(IAccountService accountService, IAuthAttemptLimit
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordViewModel model)
     {
-        if (Throttled("reset-code", model.Code, HubRateLimiting.ResetCodeTries, HubRateLimiting.ResetWindow) is { } throttled)
+        if (ThrottledResetCode(model.Code) is { } throttled)
         {
             return throttled;
         }
@@ -110,7 +124,7 @@ public class AuthApiController(IAccountService accountService, IAuthAttemptLimit
             return Ok(new RedirectResponse(result.RedirectUrl));
         }
 
-        attempts?.Record("reset-code", model.Code, HubRateLimiting.ResetWindow);
+        RecordResetCodeFailure(model.Code);
         return BadRequest(new ApiError(result.Error!));
     }
 }

@@ -45,6 +45,29 @@ public class HubRateLimitingTests
     }
 
     [Fact]
+    public void OversizeKeys_AreCountedWithoutBeingStored()
+    {
+        var sut = new AuthAttemptLimiter(new Clock());
+        var huge = new string('a', 5_000_000);
+        for (var i = 0; i < 3; i++) sut.Record("reset-code", huge, HubRateLimiting.ResetWindow);
+
+        Assert.NotNull(sut.RetryAfter("reset-code", huge, 3, HubRateLimiting.ResetWindow));
+        Assert.Null(sut.RetryAfter("reset-code", huge + "b", 3, HubRateLimiting.ResetWindow));
+    }
+
+    [Fact]
+    public void EntryCount_IsCapped_AndABlockedKeySurvivesAFlood()
+    {
+        var sut = new AuthAttemptLimiter(new Clock(), maxEntries: 100);
+        var window = HubRateLimiting.LoginWindow;
+        for (var i = 0; i < 5; i++) sut.Record("login", "victim@x.com", window);
+        for (var i = 0; i < 1_000; i++) sut.Record("login", "flood" + i, window);
+
+        Assert.True(sut.EntryCount <= 100);
+        Assert.NotNull(sut.RetryAfter("login", "victim@x.com", 5, window));
+    }
+
+    [Fact]
     public void Reset_ClearsTheCount()
     {
         var sut = new AuthAttemptLimiter(new Clock());
