@@ -27,3 +27,7 @@ bundle it with unrelated work. (The 30 Nov 2026 M0a StaffID backfill on Cheetah/
 was a sanctioned one-off under this exception.)
 
 Source: staff identity spec (Steve, 30 Nov 2026), Appendix A / milestone M0c.
+
+## Pre-push test gate
+
+`.githooks/pre-push` runs every backend and frontend test suite and blocks the push on failure. Enable once per clone: `git config core.hooksPath .githooks` (bypass in an emergency: `git push --no-verify`).
