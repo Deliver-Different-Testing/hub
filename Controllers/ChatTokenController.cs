@@ -14,6 +14,13 @@ namespace Hub.Controllers;
 [Authorize]
 public sealed class ChatTokenController(ChatTokenMinter minter, ChatTokenOptions options) : SpaApiControllerBase
 {
+    /// <summary>Whether the live chat widget should show, and where the chat host is.</summary>
+    [HttpGet("status")]
+    public IActionResult Status() =>
+        Ok(options.Enabled && Uri.TryCreate(options.ChatUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
+            ? new { enabled = true, url = url.GetLeftPart(UriPartial.Authority) }
+            : new { enabled = false, url = (string?)null });
+
     [HttpPost("token")]
     public IActionResult Token()
     {

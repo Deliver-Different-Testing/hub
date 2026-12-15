@@ -11,6 +11,9 @@ public sealed class ChatTokenOptions
 
     public bool Enabled { get; set; }
 
+    /// <summary>The chat host's origin (for example https://chat.deliverdifferent.com), which the widget calls. Empty keeps the widget hidden.</summary>
+    public string ChatUrl { get; set; } = "";
+
     /// <summary>Who the token is for. Mc.Chat rejects a token whose audience is not its own (VisitorAuth:Audience).</summary>
     public string Audience { get; set; } = "mc-chat";
 

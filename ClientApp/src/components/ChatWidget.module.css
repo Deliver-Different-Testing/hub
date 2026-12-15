@@ -1,0 +1,12 @@
+/* Sits to the left of the Auto-mate launcher (right: 24px, 56px wide). */
+.launcher {
+  position: fixed;
+  right: 96px;
+  bottom: 24px;
+  z-index: 190;
+  box-shadow: var(--mantine-shadow-lg);
+}
+
+.panelChat {
+  z-index: 310;
+}
