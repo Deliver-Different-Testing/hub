@@ -1,0 +1,21 @@
+#!/bin/sh
+# Pre-push gate: every backend and frontend test suite must pass. Bypass in an emergency: git push --no-verify
+# Enable once per clone: git config core.hooksPath .githooks
+root="$(git rev-parse --show-toplevel)"
+cd "$root" || exit 1
+fail() { echo "Push rejected: $1"; exit 1; }
+
+# Frontend (private registry auth is needed for npm ci; skip if deps are absent - CI still runs them)
+if [ -d ClientApp/node_modules ]; then
+    echo "==> Frontend lint"; (cd ClientApp && npm run lint) || fail "frontend lint failed."
+    echo "==> Frontend tests"; (cd ClientApp && npx vitest run) || fail "frontend tests failed."
+else
+    echo "WARNING: ClientApp/node_modules missing - skipping frontend checks (CI runs them)."
+fi
+
+# Backend: xunit.v3 builds its own executable (dotnet test no longer works on the .NET 10 SDK)
+echo "==> Backend tests"
+dotnet build Hub.Tests/Hub.Tests.csproj --nologo --verbosity quiet || fail "the test project does not build."
+t=./Hub.Tests/bin/Debug/net10.0/Hub.Tests; [ -x "$t" ] || t="$t.exe"
+"$t" || fail "backend tests failed."
+echo "All tests passed."

@@ -5,6 +5,7 @@ namespace Hub.ViewModels;
 public sealed class LoginViewModel
 {
     [Required]
+    [StringLength(254)]
     [Display(Name = "Email")]
     [EmailAddress]
     public required string Email { get; init; }

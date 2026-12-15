@@ -57,6 +57,42 @@ public class ApiKeyIssuerTests
     }
 
     [Fact]
+    public Task The_token_is_typed_as_an_api_key_and_keeps_the_shared_audience_by_default() => WithKeysAsync(async () =>
+    {
+        var (issuer, _) = Create();
+
+        var issued = await issuer.IssueAsync(Subject(), "self (Hub)", "Hub", Ct);
+
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(issued.Token);
+        Assert.Equal(JwtTokenKind.ApiKey, jwt.Header.Typ);
+        Assert.Equal("test-audience", Assert.Single(jwt.Audiences));
+    });
+
+    [Fact]
+    public Task A_configured_api_key_audience_replaces_the_shared_one() => WithKeysAsync(async () =>
+    {
+        Environment.SetEnvironmentVariable("ApiKeyAudience", "dfrnt-api-keys");
+        try
+        {
+            var (issuer, _) = Create();
+            var issued = await issuer.IssueAsync(Subject(), "self (Hub)", "Hub", Ct);
+            Assert.Equal("dfrnt-api-keys", Assert.Single(new JwtSecurityTokenHandler().ReadJwtToken(issued.Token).Audiences));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ApiKeyAudience", null);
+        }
+    });
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("JWT", true)]
+    [InlineData(JwtTokenKind.ApiKey, true)]
+    [InlineData("dfrnt-service+jwt", false)]
+    public void Verifiers_accept_legacy_untyped_keys_but_not_another_kind(string? typ, bool accepted) =>
+        Assert.Equal(accepted, JwtTokenKind.IsApiKey(typ));
+
+    [Fact]
     public Task The_token_jti_is_the_id_of_the_row_that_was_inserted() => WithKeysAsync(async () =>
     {
         var (issuer, ctx) = Create();

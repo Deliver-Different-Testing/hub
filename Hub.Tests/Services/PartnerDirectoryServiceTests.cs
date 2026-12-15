@@ -80,6 +80,19 @@ public class PartnerDirectoryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetLinkRequestsAsync_ExposesTheTenantCodeOfEachSide()
+    {
+        await AddLinkRequestAsync(1, 2, "Accepted");
+        var service = CreateService();
+
+        var result = await service.GetLinkRequestsAsync(1);
+
+        var request = Assert.Single(result);
+        Assert.Equal("test", request.RequestingTenantCode);
+        Assert.Equal("second", request.TargetTenantCode);
+    }
+
+    [Fact]
     public async Task GetActiveListingsAsync_ReturnsOnlyActiveListings()
     {
         var service = CreateService();
