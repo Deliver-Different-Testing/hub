@@ -101,34 +101,33 @@ export default function ChatWidget() {
     }
   }, [apply, withHost]);
 
-  useEffect(() => {
-    if (opened && sessionId === null && connection === 'idle') void start();
-  }, [opened, sessionId, connection, start]);
+  const open = () => {
+    setOpened(true);
+    if (sessionId === null && connection !== 'connecting') void start();
+  };
 
   // Poll while the panel is open and the chat is running. Backs off while offline.
   useEffect(() => {
     if (!opened || sessionId === null || closed) return;
-    let stopped = false;
-    let delay = POLL_MS;
-    let timer: ReturnType<typeof setTimeout>;
+    const poll: { ms: number; stopped: boolean; timer?: ReturnType<typeof setTimeout> } = { ms: POLL_MS, stopped: false };
     const tick = async () => {
-      if (stopped) return;
+      if (poll.stopped) return;
       if (!document.hidden) {
         try {
           apply(await withHost((h) => h.messages(sessionId, lastId.current)));
           setConnection('live');
-          delay = POLL_MS;
+          poll.ms = POLL_MS;
         } catch {
           setConnection('offline');
-          delay = Math.min(delay * 2, MAX_BACKOFF_MS);
+          poll.ms = Math.min(poll.ms * 2, MAX_BACKOFF_MS);
         }
       }
-      if (!stopped) timer = setTimeout(() => void tick(), delay);
+      if (!poll.stopped) poll.timer = setTimeout(() => void tick(), poll.ms);
     };
-    timer = setTimeout(() => void tick(), delay);
+    poll.timer = setTimeout(() => void tick(), poll.ms);
     return () => {
-      stopped = true;
-      clearTimeout(timer);
+      poll.stopped = true;
+      clearTimeout(poll.timer);
     };
   }, [opened, sessionId, closed, apply, withHost]);
 
@@ -171,7 +170,7 @@ export default function ChatWidget() {
   const newChat = () => {
     setSessionId(null);
     setClosed(false);
-    setConnection('idle');
+    void start();
   };
 
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
@@ -195,7 +194,7 @@ export default function ChatWidget() {
     <>
       {!opened && (
         <Tooltip label="Chat with DFRNT" position="left">
-          <ActionIcon className={classes.launcher} onClick={() => setOpened(true)} aria-label="Chat with DFRNT" variant="default" radius="xl" size={56}>
+          <ActionIcon className={classes.launcher} onClick={open} aria-label="Chat with DFRNT" variant="default" radius="xl" size={56}>
             <Icon icon={MessageCircle} size={26} />
           </ActionIcon>
         </Tooltip>
