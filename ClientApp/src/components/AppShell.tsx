@@ -4,6 +4,7 @@ import { Link, Outlet, useLocation } from 'react-router-dom';
 import type { Me } from '../api/types';
 import { APP_BAR_HEIGHT_PX } from './appBarChrome';
 import AssistantWidget from './AssistantWidget';
+import ChatWidget from './ChatWidget';
 import ColorModeToggle from './ColorModeToggle';
 import OrgSwitcher from './OrgSwitcher';
 import ProfileMenu from './ProfileMenu';
@@ -66,6 +67,7 @@ export default function AppShell({ me }: { me: Me }) {
         </Container>
       </footer>
       <AssistantWidget pageContext={pageContext} />
+      <ChatWidget />
     </Box>
   );
 }
