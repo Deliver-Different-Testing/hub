@@ -37,5 +37,6 @@ public sealed class ResetPasswordViewModel
     public string ConfirmPassword { get; init; } = string.Empty;
 
     [Required]
+    [StringLength(64)]
     public required string Code { get; init; }
 }

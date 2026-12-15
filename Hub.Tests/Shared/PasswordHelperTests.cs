@@ -2,6 +2,7 @@ using Hub.Shared;
 
 namespace Hub.Tests.Shared;
 
+[Collection("EnvironmentVariables")]
 public class PasswordHelperTests
 {
     [Fact]
@@ -171,5 +172,65 @@ public class PasswordHelperTests
         var stored = PasswordHelper.HashPassword("x", "12345");
 
         Assert.False(PasswordHelper.Verify("", "12345", stored, isLegacy: false));
+    }
+
+    // ---- tagged v2 format ----
+
+    [Fact]
+    public void HashPasswordV2_IsSelfDescribingAndVerifies()
+    {
+        var stored = PasswordHelper.HashPasswordV2("S3cret!pass");
+
+        Assert.StartsWith("v2$sha256$600000$", stored);
+        Assert.Equal(5, stored.Split('$').Length);
+        Assert.True(PasswordHelper.Verify("S3cret!pass", string.Empty, stored, isLegacy: false));
+        Assert.False(PasswordHelper.Verify("wrong", string.Empty, stored, isLegacy: false));
+    }
+
+    [Fact]
+    public void HashPasswordV2_SaltsEachHash() =>
+        Assert.NotEqual(PasswordHelper.HashPasswordV2("same"), PasswordHelper.HashPasswordV2("same"));
+
+    [Fact]
+    public void Verify_TaggedHashIgnoresTheSaltColumnAndLegacyFlag()
+    {
+        var stored = PasswordHelper.HashPasswordV2("pw-12345678");
+
+        Assert.True(PasswordHelper.Verify("pw-12345678", "unrelated", stored, isLegacy: true));
+    }
+
+    [Theory]
+    [InlineData("v2$sha256$600000$AAAA")]
+    [InlineData("v2$sha512$600000$AAAA$BBBB")]
+    [InlineData("v2$sha256$notanumber$AAAA$BBBB")]
+    [InlineData("v2$sha256$999999999$AAAA$BBBB")]
+    [InlineData("v2$sha256$0$AAAA$BBBB")]
+    [InlineData("v2$sha256$600000$!!!$???")]
+    public void Verify_MalformedTaggedHash_IsRefusedWithoutThrowing(string stored) =>
+        Assert.False(PasswordHelper.Verify("x", "s", stored, isLegacy: false));
+
+    [Fact]
+    public void Verify_StillAcceptsUntaggedAndLegacyHashes()
+    {
+        Assert.True(PasswordHelper.Verify("pw", "12345", PasswordHelper.HashPassword("pw", "12345"), isLegacy: false));
+        Assert.True(PasswordHelper.Verify("pw", "12345", PasswordHelper.HashPasswordLegacy("pw", "12345"), isLegacy: true));
+    }
+
+    [Fact]
+    public void SaltHashNewPassword_WritesTheOldFormatUnlessV2WritersAreEnabled()
+    {
+        Assert.Equal(128, PasswordHelper.SaltHashNewPassword("pw-12345678").Hashed.Length);
+
+        Environment.SetEnvironmentVariable("PasswordHashV2Writers", "true");
+        try
+        {
+            var written = PasswordHelper.SaltHashNewPassword("pw-12345678");
+            Assert.StartsWith("v2$", written.Hashed);
+            Assert.True(PasswordHelper.Verify("pw-12345678", written.Salt, written.Hashed, isLegacy: false));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PasswordHashV2Writers", null);
+        }
     }
 }

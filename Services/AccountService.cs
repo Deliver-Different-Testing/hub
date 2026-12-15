@@ -542,18 +542,14 @@ public class AccountService(
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Obsolete", "CS0618",
         Justification = "Legacy hash needed to verify users not yet upgraded")]
-    private static bool VerifyPassword(string password, string salt, string storedHash, bool isLegacy)
-    {
-        var hash = isLegacy
-            ? PasswordHelper.HashPasswordLegacy(password, salt)
-            : PasswordHelper.HashPassword(password, salt);
-        return hash == storedHash;
-    }
+    private static bool VerifyPassword(string password, string salt, string storedHash, bool isLegacy) =>
+        PasswordHelper.Verify(password, salt, storedHash, isLegacy);
 
     private async Task UpgradeLegacyHashAsync(Models.Master.User masterUser, string password)
     {
-        var newHash = PasswordHelper.HashPassword(password, masterUser.Salt);
-        masterUser.Password = newHash;
+        masterUser.Password = PasswordHelper.V2WritersEnabled
+            ? PasswordHelper.HashPasswordV2(password)
+            : PasswordHelper.HashPassword(password, masterUser.Salt);
         masterUser.IsLegacyHash = false;
         await authenticationRepository.SaveAsync();
     }

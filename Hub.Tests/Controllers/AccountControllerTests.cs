@@ -18,6 +18,16 @@ public class AccountControllerTests
     }
 
     [Fact]
+    public void CreditCard_IsCoveredByTheAuthRateLimit()
+    {
+        var attribute = typeof(AccountController).GetMethod(nameof(AccountController.CreditCard))!
+            .GetCustomAttributes(typeof(Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute), false)
+            .Cast<Microsoft.AspNetCore.RateLimiting.EnableRateLimitingAttribute>().Single();
+
+        Assert.Equal(Hub.Features.RateLimiting.HubRateLimiting.AuthPolicy, attribute.PolicyName);
+    }
+
+    [Fact]
     public async Task CreditCard_Success_RedirectsToTheServiceUrl()
     {
         var (controller, service) = Create();
