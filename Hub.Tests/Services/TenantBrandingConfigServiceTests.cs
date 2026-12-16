@@ -59,6 +59,48 @@ public class TenantBrandingConfigServiceTests
         Assert.Equal("default", result.Sources.CompanyName);
     }
 
+    // The logo lives in this Hub deployment's own S3 bucket. hub.crisis returned the crisis-prod logo for every tenant id
+    // (spec GARRY-CRISIS-ACCOUNTS-TENANT-NAME-2026-12-16, M4); now only the tenant this Hub serves gets it.
+    private TenantBrandingConfigService ServiceOnHub(string? tenantUrl)
+    {
+        _mockLogoService.GetLogoETagAsync().Returns("etag1");
+        return new TenantBrandingConfigService(TestMasterContextFactory.CreateWithSeedData(), _mockLogoService, _tenantSettings, () => tenantUrl);
+    }
+
+    [Theory]
+    [InlineData("https://app_name.test.deliverdifferent.com")]
+    [InlineData("https://app_name.TEST.staging.deliverdifferent.com")]
+    public async Task GetReportConfigAsync_OwnTenant_ReturnsThisHubsLogo(string tenantUrl)
+    {
+        var result = await ServiceOnHub(tenantUrl).GetReportConfigAsync(1); // seed tenant 1 = code "test"
+
+        Assert.Equal("https://s3.amazonaws.com/logo.png", result!.LogoUrl);
+        Assert.Equal("/api/logo/image?v=etag1", result.LogoPath);
+    }
+
+    [Fact]
+    public async Task GetReportConfigAsync_OtherTenant_ReturnsNoLogo_ButItsOwnName()
+    {
+        var result = await ServiceOnHub("https://app_name.test.deliverdifferent.com").GetReportConfigAsync(2); // code "second"
+
+        Assert.NotNull(result);
+        Assert.Equal(2, result.TenantId);
+        Assert.Equal(string.Empty, result.LogoUrl);
+        Assert.Null(result.LogoPath);
+        await _mockLogoService.DidNotReceive().GetLogoUrlAsync();
+        await _mockLogoService.DidNotReceive().GetLogoETagAsync();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://app_name.local.deliverdifferent.com")]
+    public async Task GetReportConfigAsync_HubTenantUnknown_KeepsReturningTheLogo(string? tenantUrl)
+    {
+        var result = await ServiceOnHub(tenantUrl).GetReportConfigAsync(2);
+
+        Assert.Equal("https://s3.amazonaws.com/logo.png", result!.LogoUrl);
+    }
+
     [Fact]
     public async Task GetReportConfigAsync_UnknownTenant_ReturnsNull()
     {
