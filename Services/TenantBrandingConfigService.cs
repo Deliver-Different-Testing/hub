@@ -1,19 +1,24 @@
 using Hub.Features.Branding;
+using Hub.Features.Outbox;
 using Hub.Interfaces;
 using Hub.Models.Master;
 using Hub.ViewModels;
 using Microsoft.EntityFrameworkCore;
+using Serilog;
 
 namespace Hub.Services;
 
 /// <summary>
 /// Effective branding for documents: the tenant's own settings win, then the Master Controller TenantBranding row,
 /// then built-in defaults. The legacy free-text address and SystemName are only used when the tenant opted in via AddressFormat.
+/// The logo is the exception: it lives in this Hub deployment's own S3 bucket, so it is only returned for the tenant this
+/// Hub serves (from TenantURL). Another tenant gets no logo rather than this tenant's.
 /// </summary>
 public sealed class TenantBrandingConfigService(
     MasterContext context,
     ITenantLogoService tenantLogoService,
-    ITenantCompanySettingsService tenantSettingsService) : ITenantBrandingConfigService
+    ITenantCompanySettingsService tenantSettingsService,
+    Func<string?>? tenantUrl = null) : ITenantBrandingConfigService
 {
     private const string DefaultPrimary = "#3BC7F4";
     private const string DefaultHeaderText = "#0D0C2C";
@@ -42,8 +47,13 @@ public sealed class TenantBrandingConfigService(
         var address = ResolveAddress(own, branding);
         var colours = ResolveColours(own, branding);
 
-        var logoUrl = await tenantLogoService.GetLogoUrlAsync();
-        var etag = await tenantLogoService.GetLogoETagAsync();
+        string? logoUrl = null;
+        string? etag = null;
+        if (ServesTenant(tenant))
+        {
+            logoUrl = await tenantLogoService.GetLogoUrlAsync();
+            etag = await tenantLogoService.GetLogoETagAsync();
+        }
 
         return new TenantBrandingResponse
         {
@@ -83,6 +93,22 @@ public sealed class TenantBrandingConfigService(
                 Colours = colours.Source
             }
         };
+    }
+
+    /// <summary>
+    /// True when the logo in this Hub's bucket belongs to <paramref name="tenant"/>: this Hub's tenant code (TenantURL) is
+    /// the tenant's Master Controller code, the same match sign-in uses. Also true when this Hub cannot tell which tenant it
+    /// serves (local/dev), which keeps the old behaviour there.
+    /// </summary>
+    private bool ServesTenant(Tenant tenant)
+    {
+        var hubCode = OutboxResetRegenerator.TenantCodeFrom((tenantUrl ?? (() => Environment.GetEnvironmentVariable("TenantURL")))());
+        if (hubCode is null) return true;
+        if (string.Equals(hubCode, tenant.Code?.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+
+        Log.Warning("Report config for tenant {TenantId} ({TenantCode}) was requested from the {HubCode} Hub; returning no logo, "
+            + "because this Hub only holds its own tenant's logo. The caller should use that tenant's own Hub.", tenant.TenantId, tenant.Code, hubCode);
+        return false;
     }
 
     /// <summary>Tenant value, else Master Controller value, else the fallback (reported as "default").</summary>
