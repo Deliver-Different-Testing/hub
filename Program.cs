@@ -6,6 +6,7 @@ using Hub.Extensions;
 using Hub.Features.AgentAccess.Keys;
 using Hub.Features.AgentAccess.Oauth;
 using Hub.Features.AiAssistant;
+using Hub.Features.ChatToken;
 using Hub.Features.RateLimiting;
 using Hub.Features.TenantsApi;
 using Hub.Services;
@@ -55,6 +56,7 @@ builder.Services
     .AddAppServices();
 
 builder.Services.AddAiAssistant(builder.Configuration, builder.Environment);
+builder.Services.AddChatToken(builder.Configuration);
 
 // Per-tenant OAuth keys live in SSM under AgentAccessSsmPrefix, else /hub/<env>/<tenant>/agent-access for the issuer's
 // host, and are created there when missing; neither = ephemeral keys and a closed gate.
