@@ -23,6 +23,7 @@ public sealed class FuelSurchargeRepository(DynamicDespatchDbContext context) : 
 
             var query = context.TblFuelSurcharges
                 .AsNoTracking()
+                .Where(f => f.Active)
                 .Where(f => f.ClientId == null && f.FuelSurchargeGroupId == null
                     || clientId != null && f.ClientId == clientId
                     || groupId != null && f.ClientId == null && f.FuelSurchargeGroupId == groupId)
