@@ -54,7 +54,7 @@ public class FuelSurchargeRepositoryTests
         var rows = await repo.GetHistoryAsync(clientId: null, Now, TestContext.Current.CancellationToken);
 
         Assert.All(rows, r => Assert.Null(r.ClientId));
-        Assert.Equal(3, rows.Count); // ids 1, 2, 5
+        Assert.Equal(2, rows.Count); // ids 1, 5
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class FuelSurchargeRepositoryTests
 
         var rows = await repo.GetHistoryAsync(clientId: 1, Now, TestContext.Current.CancellationToken);
 
-        Assert.Equal(4, rows.Count); // 3 standard + 1 client-1 row
+        Assert.Equal(3, rows.Count); // 2 standard + 1 client-1 row
         Assert.Contains(rows, r => r.FuelSurchargeId == 3 && r.ClientId == 1 && r.ClientName == "Test Client");
         Assert.DoesNotContain(rows, r => r.ClientId == 2);
     }
@@ -88,7 +88,7 @@ public class FuelSurchargeRepositoryTests
         var rows = await repo.GetHistoryAsync(clientId: null, Now, TestContext.Current.CancellationToken);
 
         Assert.True(rows.Single(r => r.FuelSurchargeId == 1).IsCurrent);
-        Assert.False(rows.Single(r => r.FuelSurchargeId == 2).IsCurrent); // inactive
+        Assert.DoesNotContain(rows, r => r.FuelSurchargeId == 2); // inactive
         Assert.False(rows.Single(r => r.FuelSurchargeId == 5).IsCurrent); // future start
     }
 
